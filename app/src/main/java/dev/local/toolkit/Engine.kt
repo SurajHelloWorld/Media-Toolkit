@@ -127,7 +127,9 @@ suspend fun Context.decode(
         if (s.special)
             return specialBitmap(
                 s,
-                if (width > 0) o.copy(tool = Tool.Resize, width = width.toString()) else o,
+                if (width > 0)
+                    o.copy(tool = Tool.Resize, width = width.toString(), resizePercent = false)
+                else o,
                 preview,
             )
         return JxlCoder.decodeSampled(boundedImage(s), w, h)
@@ -218,7 +220,11 @@ private suspend fun Context.encodeWidth(
         return Candidate(file, "Original unchanged")
     }
     require(png || o.format == "JPEG XL" || !s.alpha) { "Transparency requires PNG." }
-    val bitmap = decode(s, if (o.tool == Tool.Resize) o.width.toInt() else trialWidth, o = o)
+    val bitmap =
+        transformBitmap(
+            decode(s, if (o.tool == Tool.Resize) o.imageWidth(s) else trialWidth, o = o),
+            o,
+        )
     val tmp = File(file.path + ".trial")
     var best = -1
     var smallest = Long.MAX_VALUE
@@ -436,17 +442,12 @@ suspend fun Context.publish(s: Source, o: Options, file: File): Uri {
         val decoded =
             (if (o.ext == "jxl") JxlCoder.decode(file.readBytes())
             else BitmapFactory.decodeFile(file.path)) ?: error("Unreadable image")
-        val expectedW =
-            when {
-                o.tool == Tool.Resize -> o.width.toInt()
-                o.target &&
-                    o.allowResize &&
-                    decoded.width in listOf(90, 75, 50).map { max(1, s.w * it / 100) } ->
-                    decoded.width
-                else -> s.w
-            }
-        val expectedH = max(1, (expectedW.toDouble() * s.h / s.w).roundToInt())
-        val oriented = decoded.width == expectedW && decoded.height == expectedH
+        val baseWidths = buildList {
+            add(o.imageWidth(s))
+            if (o.target && o.allowResize) addAll(listOf(90, 75, 50).map { max(1, s.w * it / 100) })
+        }
+        val oriented =
+            baseWidths.any { o.imageDimensions(s, it) == Dimensions(decoded.width, decoded.height) }
         val preservedRotation =
             (o.target || o.tool == Tool.Restore || o.tool == Tool.Repack) &&
                 decoded.width == s.h &&
@@ -543,4 +544,26 @@ fun verifyVideo(file: File, s: Source, o: Options) {
             reader.release()
         }
     }
+}
+
+private fun transformBitmap(source: Bitmap, o: Options): Bitmap {
+    val width = cropSize(source.width, o.effectiveCrop)
+    val height = cropSize(source.height, o.effectiveCrop)
+    val matrix =
+        Matrix().apply {
+            if (o.flip) setScale(-1f, 1f)
+            postRotate(o.rotation.toFloat())
+        }
+    val result =
+        Bitmap.createBitmap(
+            source,
+            (source.width - width) / 2,
+            (source.height - height) / 2,
+            width,
+            height,
+            matrix,
+            true,
+        )
+    if (result !== source) source.recycle()
+    return result
 }

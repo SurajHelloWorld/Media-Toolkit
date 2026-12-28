@@ -10,10 +10,14 @@ enum class Tool(val title: String, val mime: String) {
     Target("Target size", "image"),
     Repack("Lossless JPEG recompression", "image"),
     Restore("Reconstruct JPEG", "image"),
-    Audio("Convert audio", "audio"),
+    Audio("Encode audio", "audio"),
     Video("Compress video", "video"),
+    Decode("Decode to PCM", "audio"),
     Extract("Extract audio", "video"),
-    Mute("Remove audio", "video"),
+    Mute("Remove audio", "video");
+
+    val availableForNewJobs
+        get() = this != Mute && this != Extract
 }
 
 data class Source(
@@ -59,6 +63,10 @@ data class Options(
     val copyVideo: Boolean = false,
     val hevc: Boolean = false,
     val allowResize: Boolean = false,
+    val resizePercent: Boolean = false,
+    val cropPercent: Int = 100,
+    val rotation: Int = 0,
+    val flip: Boolean = false,
 ) {
     val image
         get() = tool.mime == "image"
@@ -110,7 +118,7 @@ data class Options(
         when {
             target -> bytes != null
             !image && !video && rate != null -> rate.toIntOrNull() in 8000..384000
-            tool == Tool.Resize -> width.toIntOrNull() in 1..12000
+            tool == Tool.Resize -> width.toIntOrNull() in 1..(if (resizePercent) 400 else 12000)
             video -> videoRate.toIntOrNull() in 100..100000
             else -> true
         }

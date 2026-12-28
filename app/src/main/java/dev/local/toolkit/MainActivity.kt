@@ -200,8 +200,8 @@ val categories = listOf("Image", "Audio", "Video")
 val descriptions =
     listOf(
         "Resize, convert or set a target size",
-        "Convert, compress or copy audio",
-        "Compress, mute or extract audio",
+        "Encode audio or decode to PCM",
+        "Compress with H.264 or HEVC",
     )
 
 @Composable
@@ -259,6 +259,8 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                             "Only the primary still is exported. HDR, gain maps, other frames, profiles, auxiliary data and tags may be lost. Output uses standard dynamic range. Re-encoded images use sRGB and lose original metadata. JPEG is lossy. PNG to JPEG changes the format. Existing files stay untouched."
                         else if (o.copyVideo)
                             "Copies the first H.264 video track. Removes audio, subtitles, tags and additional tracks."
+                        else if (o.tool == Tool.Decode)
+                            "Decodes the primary audio track to PCM. Sample rate and channels stay the same. PCM may be larger than the original."
                         else if (!o.video)
                             "Only the first audio track is saved. Tags, artwork and layout metadata may be lost. AAC and Vorbis are lossy. PCM precision follows your selection. A lossless container cannot recover discarded detail."
                         else
@@ -330,7 +332,7 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                                     o.video -> "Export video"
                                     else -> "Export audio"
                                 },
-                                o.valid() && !d.busy,
+                                o.valid() && !d.busy && d.sources.all { o.editIssue(it) == null },
                             ) {
                                 if (needs) vm.preview() else confirm = true
                             }
@@ -391,7 +393,7 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                                                 "Still images · JPEG, PNG, JPEG XL, JP2, TIFF and device HEIF. Read WebP and compatible RAW sensor files. HEIC output needs a device encoder. RAW development produces rendered copies."
                                             )
                                             Hint(
-                                                "Audio · WAV, Wave64, FLAC, Ogg Vorbis and M4A. AAC track copy is available on compatible sources. Video · H.264 or HEVC in MP4 when supported. Removing audio can copy H.264 without encoding."
+                                                "Audio · WAV, Wave64, FLAC, Ogg Vorbis and M4A. Decode to WAV or Wave64 PCM. Video compression uses H.264 or HEVC in MP4 when supported."
                                             )
                                             Section("Privacy")
                                             Hint(
@@ -424,6 +426,7 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                                             else if (!reviewing || groups.isNotEmpty()) {
                                                 Section("Choose an action")
                                                 Tool.entries
+                                                    .filter { it.availableForNewJobs }
                                                     .filter {
                                                         (it != Tool.Repack ||
                                                             d.sources.all { f ->
@@ -446,7 +449,9 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                                                                 Tool.Quality ->
                                                                     "Choose image format and quality"
                                                                 Tool.Audio ->
-                                                                    "AAC, WAV, FLAC or Ogg Vorbis"
+                                                                    "AAC, FLAC or Ogg Vorbis"
+                                                                Tool.Decode ->
+                                                                    "Uncompressed WAV or Wave64"
                                                                 Tool.Video -> "MP4 · H.264 or HEVC"
                                                                 else -> ""
                                                             },

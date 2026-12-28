@@ -1,6 +1,6 @@
 0.1 debug APK 41,097,269 bytes
-0.3 debug APK 63,848,514 bytes
-Change +55.4%
+0.4 debug APK 63,457,031 bytes
+Change +54.4%
 
 Uncompressed file sizes
 lib/arm64-v8a/libandroidx.graphics.path.so 10096

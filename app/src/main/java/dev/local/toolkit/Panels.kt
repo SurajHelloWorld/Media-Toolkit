@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import androidx.lifecycle.*
+import kotlin.math.roundToInt
 import kotlinx.coroutines.*
 
 @Composable
@@ -288,13 +289,43 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                     )
             }
             if (o.tool == Tool.Resize) {
-                NumberField("Width in pixels", o.width) { vm.edit(o.copy(width = it)) }
-                val w = o.width.toIntOrNull() ?: 0
-                Hint(
-                    "Linked height · ${kotlin.math.round(w.toDouble()*s.h/s.w).toInt()} px for first image"
-                )
-                if (d.sources.any { it.w < w })
+                Choices(listOf("Pixels", "Percent"), if (o.resizePercent) "Percent" else "Pixels") {
+                    vm.edit(
+                        o.copy(
+                            resizePercent = it == "Percent",
+                            width = if (it == "Percent") "100" else s.w.toString(),
+                        )
+                    )
+                }
+                NumberField(if (o.resizePercent) "Scale percent" else "Width in pixels", o.width) {
+                    vm.edit(o.copy(width = it))
+                }
+                if (o.valid() && d.sources.any { o.imageWidth(it) > it.w }) {
                     Text("Enlarging can soften details.", color = MaterialTheme.colorScheme.error)
+                }
+            }
+            if (!o.target) {
+                RotationField(o.rotation) { vm.edit(o.copy(rotation = it)) }
+                CheckLine("Mirror horizontally", o.flip) { vm.edit(o.copy(flip = it)) }
+                if (advanced) {
+                    Text("Center crop · keep ${o.effectiveCrop}% of each side")
+                    ValueSlider(
+                        o.effectiveCrop.toFloat(),
+                        { vm.edit(o.copy(cropPercent = it.roundToInt())) },
+                        25f..100f,
+                        74,
+                    )
+                }
+                if (o.valid()) {
+                    val dimensions = o.imageDimensions(s)
+                    Hint("First image output · ${dimensions.width} × ${dimensions.height}")
+                }
+                OutlinedButton(
+                    onClick = vm::preview,
+                    enabled = o.valid() && !d.busy && d.sources.all { o.editIssue(it) == null },
+                ) {
+                    Text("Preview edit")
+                }
             }
             Section("Output format")
             Choices(
@@ -363,7 +394,8 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
             }
             if (d.message.isNotBlank()) {
                 Text(d.message, color = MaterialTheme.colorScheme.error)
-                if (o.exact) TextButton({ vm.edit(o.copy(exact = false)) }) { Text("Use At most") }
+                if (o.target && o.exact)
+                    TextButton({ vm.edit(o.copy(exact = false)) }) { Text("Use At most") }
             }
         } else {
             if (o.tool == Tool.Mute && d.sources.all { it.details.contains("video/avc") }) {
@@ -373,10 +405,7 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
             }
             if (!o.video) {
                 Section("Output format")
-                Choices(
-                    listOf("AAC", "WAV", "Wave64", "FLAC", "Ogg Vorbis", "Copy audio"),
-                    o.audioFormat,
-                ) {
+                Choices(o.audioOutputChoices, o.audioFormat) {
                     vm.edit(
                         o.copy(
                             format = it,
@@ -395,6 +424,10 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                         vm.edit(o.copy(depth = it))
                     }
                     Hint("Choose precision to match the original. Reducing bit depth loses detail.")
+                    if (o.tool == Tool.Decode)
+                        Hint(
+                            "Decodes to PCM at the source sample rate and channel count. PCM can be larger than the input."
+                        )
                     if (o.audioFormat == "WAV") Hint("Large exports switch to RF64 automatically.")
                 }
                 if (o.audioFormat == "Ogg Vorbis") {
@@ -408,7 +441,7 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                 }
                 if (o.audioFormat == "Copy audio") Hint("AAC tracks only · no re-encoding")
                 if (advanced) {
-                    if (o.audioFormat != "Copy audio")
+                    if (o.tool != Tool.Decode && o.audioFormat != "Copy audio")
                         NumberField("Sample rate in Hz · blank keeps source", o.rate.orEmpty()) {
                             vm.edit(o.copy(rate = it.ifBlank { null }))
                         }
@@ -525,6 +558,10 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                     (o.image &&
                         o.tool != Tool.Repack &&
                         o.tool != Tool.Restore &&
+                        !o.resizePercent &&
+                        o.rotation == 0 &&
+                        !o.flip &&
+                        o.effectiveCrop == 100 &&
                         o.format in listOf("JPEG", "PNG")))
         ) {
             Section("FFmpeg equivalent · approximate")
@@ -552,6 +589,9 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                 "Android encoders run locally. Quality settings and byte searches have no direct command equivalent."
             )
         }
+        d.sources
+            .firstNotNullOfOrNull { source -> o.editIssue(source)?.let { "${source.name} · $it" } }
+            ?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Spacer(Modifier.height(24.dp))
     }
     if (wide)
@@ -679,4 +719,10 @@ private fun ValueSlider(
     val state = remember(valueRange, steps) { SliderState(value, steps, valueRange) }
     state.value = value
     Slider(state, change)
+}
+
+@Composable
+private fun RotationField(value: Int, change: (Int) -> Unit) {
+    Section("Rotate clockwise")
+    Choices(listOf("0°", "90°", "180°", "270°"), "$value°") { change(it.removeSuffix("°").toInt()) }
 }

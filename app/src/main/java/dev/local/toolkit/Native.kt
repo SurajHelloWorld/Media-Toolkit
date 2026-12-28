@@ -43,9 +43,21 @@ val Source.raw
     get() = mime == "image/x-sensor"
 val Source.special
     get() = raw || mime == "image/jp2" || mime == "image/tiff"
+val Options.audioOutputChoices: List<String>
+    get() =
+        when (tool) {
+            Tool.Decode -> listOf("WAV", "Wave64")
+            Tool.Audio -> listOf("AAC", "Ogg Vorbis", "FLAC")
+            else -> listOf("AAC", "WAV", "Wave64", "FLAC", "Ogg Vorbis", "Copy audio")
+        }
+
 val Options.audioFormat
     get() =
-        format.takeIf { it in listOf("WAV", "Wave64", "Ogg Vorbis", "FLAC", "Copy audio") } ?: "AAC"
+        when {
+            tool == Tool.Decode -> format.takeIf { it in listOf("WAV", "Wave64") } ?: "WAV"
+            format in listOf("WAV", "Wave64", "Ogg Vorbis", "FLAC", "Copy audio") -> format
+            else -> "AAC"
+        }
 val Options.outputMime
     get() =
         when (ext) {
@@ -240,7 +252,7 @@ suspend fun Context.nativeAudio(
         val sampleRate = src.getInt("sample_rate")
         val channels = src.getInt("channels")
         val type = src.getString("codec_name")
-        val rate = o.rate?.toIntOrNull() ?: sampleRate
+        val rate = if (o.tool == Tool.Decode) sampleRate else o.rate?.toIntOrNull() ?: sampleRate
         require(rate in 8000..384000)
         val args = mutableListOf("-map", "0:a:0", "-map_metadata", if (o.stripTags) "-1" else "0")
         val codec =
@@ -320,8 +332,29 @@ suspend fun Context.render(s: Source, o: Options, out: File, preview: Boolean = 
                 )
             }
             val args = mutableListOf("-frames:v", "1", "-update", "1", "-f", "image2")
-            if (preview || o.tool == Tool.Resize)
-                args += listOf("-vf", "scale=${if(preview)min(900,s.w) else o.width}:-1")
+            val filters = buildList {
+                if (preview || o.tool == Tool.Resize) {
+                    val width = if (preview) min(900, s.w) else o.imageWidth(s)
+                    val height = (width.toDouble() * s.h / s.w).roundToInt().coerceAtLeast(1)
+                    add("scale=$width:$height")
+                }
+                if (!preview && o.format in listOf("PNG 16", "TIFF 16", "JP2")) {
+                    if (o.effectiveCrop != 100) {
+                        val factor = o.effectiveCrop / 100.0
+                        add("crop=max(1\\,round(iw*$factor)):max(1\\,round(ih*$factor)):exact=1")
+                    }
+                    if (o.flip) add("hflip")
+                    when (o.rotation) {
+                        90 -> add("transpose=clock")
+                        180 -> {
+                            add("hflip")
+                            add("vflip")
+                        }
+                        270 -> add("transpose=cclock")
+                    }
+                }
+            }
+            if (filters.isNotEmpty()) args += listOf("-vf", filters.joinToString(","))
             when (o.format) {
                 "TIFF 16" ->
                     args +=
@@ -363,8 +396,8 @@ suspend fun Context.specialBitmap(s: Source, o: Options, preview: Boolean): Bitm
 
 suspend fun Context.validateStill(file: File, o: Options, s: Source) {
     val stream = probe(file, "v")
-    require(stream.getInt("width") == if (o.tool == Tool.Resize) o.width.toInt() else s.w) {
-        "Unexpected width"
+    require(o.imageDimensions(s) == Dimensions(stream.getInt("width"), stream.getInt("height"))) {
+        "Unexpected image dimensions"
     }
     val expected =
         when (o.format) {

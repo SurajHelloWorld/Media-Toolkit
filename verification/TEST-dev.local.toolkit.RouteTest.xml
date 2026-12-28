@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.local.toolkit.RouteTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-27T19:08:00.312Z" hostname="41a9c748cc11" time="0.026">
+<testsuite name="dev.local.toolkit.RouteTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-28T05:32:29.897Z" hostname="fb95a1cfdee2" time="0.02">
   <properties/>
-  <testcase name="neverRetryRejectedCandidates" classname="dev.local.toolkit.RouteTest" time="0.017"/>
-  <testcase name="strictHardwareDoesNotUseSoftware" classname="dev.local.toolkit.RouteTest" time="0.002"/>
-  <testcase name="decodeDoesNotImplyEncode" classname="dev.local.toolkit.RouteTest" time="0.0"/>
-  <testcase name="independentDirections" classname="dev.local.toolkit.RouteTest" time="0.001"/>
-  <testcase name="formatStaysExplicit" classname="dev.local.toolkit.RouteTest" time="0.004"/>
+  <testcase name="neverRetryRejectedCandidates" classname="dev.local.toolkit.RouteTest" time="0.018"/>
+  <testcase name="strictHardwareDoesNotUseSoftware" classname="dev.local.toolkit.RouteTest" time="0.001"/>
+  <testcase name="decodeDoesNotImplyEncode" classname="dev.local.toolkit.RouteTest" time="0.001"/>
+  <testcase name="independentDirections" classname="dev.local.toolkit.RouteTest" time="0.0"/>
+  <testcase name="formatStaysExplicit" classname="dev.local.toolkit.RouteTest" time="0.0"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

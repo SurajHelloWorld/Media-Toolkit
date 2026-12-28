@@ -183,6 +183,7 @@ class ExportService : Service() {
             getSystemService(NotificationManager::class.java).notify(22, notification(text))
         }
         try {
+            e.options.editIssue(e.source)?.let { error(it) }
             stage("Preparing")
             val info =
                 when {
@@ -297,6 +298,8 @@ class Editor(private val app: Toolkit) : ViewModel() {
                     tool,
                     if (tool == Tool.Repack) "JPEG XL"
                     else if (tool == Tool.Restore) "JPEG"
+                    else if (tool == Tool.Decode) "WAV"
+                    else if (tool == Tool.Audio) "AAC"
                     else if (list.all { it.special } && tool != Tool.Target) "PNG 16"
                     else if (list.any { it.alpha } || list.first().mime == "image/png") "PNG"
                     else "JPEG",
