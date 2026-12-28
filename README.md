@@ -2,9 +2,17 @@
 
 This Android app works exclusively with photos and still images. The minimum supported version is Android 10. The app runs offline and saves checked copies under Downloads / Media Toolkit. Select locally available files in Android's document picker. A third-party cloud provider may require its own network connection. The sideload APK uses the release build type signed with the existing development certificate for upgrades. The unsigned release variant can be built with assembleRelease and signed with your own key. Do not distribute through a store without release testing and licensing review.
 
+<img src="verification/home.png" width="240" alt="Photo tools in light mode"> <img src="verification/night.png" width="240" alt="Photo tools in dark mode"> <img src="verification/compare.png" width="240" alt="Target size and comparison slider">
+
+## GitHub Actions
+
+Pushes to main and pull requests run Android tests and lint, then build debug and unsigned release APKs. To run the workflow manually, select **Actions → Android build → Run workflow**. The run summary includes the APKs, screenshots and test reports.
+
+Use the debug artifact for fresh test installations. GitHub runners generate temporary debug keys, so these APKs cannot update an installed copy signed with another key. For upgrades from the original 0.6 distribution use the matching signed 1.0 release APK. The signing key stays outside the repository. The release artifact from Actions needs signing before installation.
+
 ## Build
 
-To build the Android APK, open the project in Android Studio or run Gradle with JDK 21, Android SDK Platform 37.0, Build Tools 36.0.0, Platform Tools, NDK r28c (28.2.13676358) and ANDROID_HOME set. The wrapper pins Gradle 9.9.4. Build dependencies need network access on first setup. This has no effect on installed offline processing.
+To build the Android APK, open the project in Android Studio or run Gradle with JDK 21, Android SDK Platform 37.0, Build Tools 36.0.0, Platform Tools, NDK r28c (28.2.13676358) and ANDROID_HOME set. The wrapper pins Gradle 9.4.1. Build dependencies need network access on first setup. This has no effect on installed offline processing.
 
     ./gradlew assembleDebug testDebugUnitTest lintDebug
     adb install -r app/build/outputs/apk/debug/app-debug.apk

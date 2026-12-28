@@ -6,3 +6,12 @@ local.properties
 *.keystore
 *.jks
 *.iml
+*.apk
+*.aab
+*.idsig
+*.pem
+*.p12
+key.properties
+keystore.properties
+.env
+.env.*
