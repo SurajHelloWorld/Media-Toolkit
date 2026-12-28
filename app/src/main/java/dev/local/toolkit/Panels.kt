@@ -417,11 +417,17 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
             }
             if (o.video && !o.copyVideo) {
                 if (advanced) {
+                    Section("MP4 video codec")
+                    Choices(listOf("H.264", "HEVC"), codecLabel(o.outputCodec)) {
+                        vm.edit(o.copy(hevc = it == "HEVC"))
+                    }
+                    if (o.hevc) Hint("HEVC playback requires a compatible player.")
                     Section("Acceleration")
                     Choices(strategies, o.acceleration ?: "Automatic") {
                         vm.edit(o.copy(acceleration = it))
                     }
                 }
+                VideoPreflight(s, o, advanced)
                 val presets =
                     linkedMapOf(
                         "Smallest file" to "1800",
@@ -498,7 +504,10 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                 }
             }
             val estimate = if (o.copyVideo || o.audioFormat != "AAC") null else o.estimate(s)
-            Section(if (o.video) "MP4 · H.264 · ${s.w} × ${s.h}" else o.audioFormat)
+            Section(
+                if (o.video) "MP4 · ${codecLabel(o.outputCodec)} · ${s.w} × ${s.h}"
+                else o.audioFormat
+            )
             Hint(
                 if (estimate == null || !o.valid()) "Size depends on content."
                 else
@@ -527,7 +536,9 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                             "-frames:v 1 output.${o.ext}"
                     else ->
                         "ffmpeg -i input " +
-                            (if (o.video) "-c:v libx264 -b:v ${o.videoRate}k " else "-vn ") +
+                            (if (o.video)
+                                "-c:v ${if(o.hevc)"libx265" else "libx264"} -b:v ${o.videoRate}k "
+                            else "-vn ") +
                             (if (o.tool == Tool.Mute) "-an "
                             else "-c:a aac -b:a ${o.audioRate}k ") +
                             "output.${o.ext}"

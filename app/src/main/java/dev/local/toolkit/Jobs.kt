@@ -11,6 +11,7 @@ import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.withLock
 
 data class Entry(
     val source: Source,
@@ -189,7 +190,7 @@ class ExportService : Service() {
                     e.options.image -> encode(e.source, e.options, out, ::stage).info
                     !e.options.video -> nativeAudio(e.source, e.options, out, ::stage)
                     e.options.copyVideo -> copySilent(e.source, out, ::stage)
-                    else -> runVideo(e.source, e.options, out, ::stage)
+                    else -> videoSlot.withLock { runVideo(e.source, e.options, out, ::stage) }
                 }
             ensureActiveForExport()
             stage("Verifying and saving")

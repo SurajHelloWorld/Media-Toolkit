@@ -1,4 +1,4 @@
-# Media Toolkit 0.2 alpha
+# Media Toolkit 0.3 alpha
 
 Android 10 and later. The app runs offline and saves checked copies under Downloads / Media Toolkit. Select locally available files in Android's document picker. A third-party cloud provider may require its own network connection. This is a developer-signed test build. Do not distribute through a store without release testing and licensing review.
 
@@ -26,6 +26,10 @@ Use a test device with a matching ABI. Rebuilding with another signing key requi
 4. For audio choose Convert audio or Extract audio. Choose the requested sample format and use Advanced for an optional custom rate. Check the actual codec, rate, channels, duration and playback. Copy audio accepts AAC only. For video choose Remove audio on H.264 to test packet copy, or Compress video to test a new encode.
 5. Settings → Advanced → Hardware capabilities reads Android codec information on demand. Expand a row to inspect platform-reported limits. Set the preferred strategy before choosing files or override it in Advanced. Compare the completed job's codec names with the device listing.
 6. Check Jobs for cancellation, retry from the original, sharing and history. Interrupting a job can leave an unpublished MediaStore row until Android expires it. Review the finished copy before deleting any original.
+
+## Device decoder diagnostics
+
+See [Android video decoder compatibility](DECODERS.md) for vendor references and the on-device test procedure. Video export offers device-supported HEVC in Advanced alongside H.264.
 
 ## Validation
 

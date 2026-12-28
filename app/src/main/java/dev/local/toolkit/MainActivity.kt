@@ -391,7 +391,7 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                                                 "Still images · JPEG, PNG, JPEG XL, JP2, TIFF and device HEIF. Read WebP and compatible RAW sensor files. HEIC output needs a device encoder. RAW development produces rendered copies."
                                             )
                                             Hint(
-                                                "Audio · WAV, Wave64, FLAC, Ogg Vorbis and M4A. AAC track copy is available on compatible sources. Video · H.264 in MP4. Removing audio can copy H.264 without encoding."
+                                                "Audio · WAV, Wave64, FLAC, Ogg Vorbis and M4A. AAC track copy is available on compatible sources. Video · H.264 or HEVC in MP4 when supported. Removing audio can copy H.264 without encoding."
                                             )
                                             Section("Privacy")
                                             Hint(
@@ -447,7 +447,7 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                                                                     "Choose image format and quality"
                                                                 Tool.Audio ->
                                                                     "AAC, WAV, FLAC or Ogg Vorbis"
-                                                                Tool.Video -> "MP4 · H.264"
+                                                                Tool.Video -> "MP4 · H.264 or HEVC"
                                                                 else -> ""
                                                             },
                                                         ) {

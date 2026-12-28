@@ -1,5 +1,4 @@
 package dev.local.toolkit
-import androidx.core.content.edit
 
 import android.content.Context
 import android.media.MediaCodecInfo
@@ -7,6 +6,7 @@ import android.media.MediaCodecList
 import android.os.PowerManager
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.core.content.edit
 import androidx.media3.transformer.ExportException
 import java.io.File
 import kotlinx.coroutines.*
@@ -148,6 +148,7 @@ fun HardwareSettings(app: Toolkit) {
         Hint(
             "Reported by Android. Actual initialization depends on the file and available resources."
         )
+        DeviceTest(app, mode)
         if (units == null) LinearProgressIndicator()
         if (units?.isEmpty() == true) Hint("No video capabilities reported.")
         units
@@ -159,7 +160,7 @@ fun HardwareSettings(app: Toolkit) {
                 fun available(encode: Boolean) =
                     if (list.any { it.hardware && it.encoder == encode }) "Yes" else "No"
                 Link(
-                    mime.substringAfter('/').uppercase(),
+                    codecLabel(mime),
                     "Hardware decode ${available(false)} · encode ${available(true)}",
                 ) {
                     open = !open
@@ -186,30 +187,47 @@ suspend fun Context.runVideo(s: Source, o: Options, file: File, stage: (String) 
     require(power.currentThermalStatus < PowerManager.THERMAL_STATUS_SEVERE) {
         "Device is hot. Cool down and retry."
     }
-    val codecs = AndroidCodecs.inventory()
-    suspend fun attempt(pref: String): String {
-        val result = transcode(s, o.copy(acceleration = pref), file, stage)
-        val selected =
-            listOfNotNull(result.first, result.second).mapNotNull { n ->
-                codecs.firstOrNull { it.name == n }
+    val pool = candidates(s, o)
+    val excluded = mutableSetOf<String>()
+    val failures = mutableListOf<String>()
+    repeat(3) { attempt ->
+        currentCoroutineContext().ensureActive()
+        require(power.currentThermalStatus < PowerManager.THERMAL_STATUS_SEVERE) {
+            "Device is too hot to encode. Let it cool and retry."
+        }
+        val path =
+            try {
+                nextRoute(pool, mode, excluded)
+            } catch (e: IllegalStateException) {
+                error((failures + e.message).joinToString(" · "))
             }
-        val label =
-            when {
-                selected.size < 2 -> "Video export"
-                selected.all { it.hardware } -> "Hardware accelerated"
-                selected.none { it.hardware } -> "Software processing"
-                else -> "Hybrid processing"
-            }
-        return "$label\nDecoder · ${result.first?:"Unreported"}\nEncoder · ${result.second?:"Unreported"}"
+        stage((if (attempt > 0) "Retry · " else "Starting · ") + path.label)
+        try {
+            val result = transcode(s, o, file, path, stage)
+            val actual =
+                if (result.first == path.decoder.name && result.second == path.encoder.name)
+                    path.label
+                else "Video export"
+            return listOf(
+                    "$actual · ${codecLabel(o.outputCodec)}",
+                    "Decoder · ${result.first?:"Unreported"}",
+                    "Encoder · ${result.second?:"Unreported"}",
+                )
+                .plus(failures)
+                .joinToString("\n")
+        } catch (e: ExportException) {
+            AndroidCodecs.invalidate()
+            val rejected =
+                when (e.errorCode) {
+                    in 3000..3999 -> path.decoder
+                    in 4000..4999 -> path.encoder
+                    else -> error("Export stopped · ${e.errorCodeName}")
+                }
+            failures += "${rejected.name} · ${e.errorCodeName}"
+            if (mode != "Automatic" || attempt == 2) error(failures.joinToString("\n"))
+            excluded += rejected.name
+            if (file.exists()) check(file.delete()) { "Could not clear the incomplete output." }
+        }
     }
-    return try {
-        attempt(mode)
-    } catch (e: ExportException) {
-        AndroidCodecs.invalidate()
-        if (mode != "Automatic" || e.errorCode !in 3000..4999)
-            error("$mode · ${e.errorCodeName}. Check device capabilities.")
-        file.delete()
-        stage("Retrying with software")
-        attempt("Software only") + "\nFallback · ${e.errorCodeName}"
-    }
+    error("No remaining codec pair")
 }

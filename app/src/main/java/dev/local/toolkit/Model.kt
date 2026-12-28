@@ -26,6 +26,11 @@ data class Source(
     val duration: Long = 0,
     val details: String = "",
     val alpha: Boolean = false,
+    val videoMime: String? = null,
+    val fps: Float = 0f,
+    val profile: Int = 0,
+    val level: Int = 0,
+    val hdr: Boolean = false,
 )
 
 data class Options(
@@ -52,6 +57,7 @@ data class Options(
     val effort: Int = 5,
     val acceleration: String? = null,
     val copyVideo: Boolean = false,
+    val hevc: Boolean = false,
     val allowResize: Boolean = false,
 ) {
     val image
