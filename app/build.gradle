@@ -9,9 +9,10 @@ android {
   minSdk 29
   ndk { abiFilters "arm64-v8a","x86_64" }
   targetSdk 37
-  versionCode 6
-  versionName '0.6.0-alpha'
+  versionCode 10
+  versionName '1.0.0'
  }
+ buildTypes { release { minifyEnabled false } }
  packaging { jniLibs { useLegacyPackaging = true } }
  buildFeatures { compose true }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -36,4 +37,6 @@ dependencies {
 tasks.withType(Test).configureEach {
  if (System.getenv("ROBO_DIR")) systemProperty 'robolectric.dependency.dir',System.getenv("ROBO_DIR")
  maxHeapSize='1400m'
+ // Isolate Compose frame dispatchers across Robolectric device configurations.
+ forkEvery = 1
 }

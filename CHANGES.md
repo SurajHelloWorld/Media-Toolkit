@@ -1,5 +1,12 @@
-# 0.6 alpha
+# Media Toolkit 1.0
 
-The Android home screen opens directly to photo tools. Retired audio and video jobs no longer appear in Jobs. Existing files remain in Downloads. The app retains image job history and uses the same package name for upgrades.
+Android 10 and newer, still photos only. The package identity, previous job records, theme preferences, native codecs and export destination are unchanged.
 
-Removed Media3, playback and device diagnostics. The Android native build now selects only still image formats and no longer requires Ogg or Vorbis libraries.
+- Redesigned home, photo selector, editor, navigation, settings, export confirmation and history.
+- Compare the original and a rendered preview with a movable split, pinch and pan. Double-tap to zoom. Previews use sampled images, so verify critical fine detail on the full output.
+- Target size labels requested and measured values separately. JPEG and PNG targets on standard sources up to 12 megapixels refresh after 650 ms. Larger and specialized jobs use manual previews.
+- New settings for black backgrounds, interface animations, haptics and removing EXIF by default. Search formats or inspect device-reported HEIC and HEVC encoder capabilities.
+- Jobs display elapsed processing time, grouped statuses, file thumbnails where available, measured size differences, open and share actions, and technical details. The job timer starts when an export begins, excluding preview time. The image engines report stages rather than a continuous completion fraction.
+- JPEG and PNG preserve supported EXIF by default. Reversible JPEG reconstruction preserves original bytes. Additional format limitations are listed in README.md.
+
+The screenshots and tests use Robolectric with Android API 34. Physical device testing is still needed for hardware HEIC, platform file pickers, touch and haptic behavior, notifications and frame pacing.

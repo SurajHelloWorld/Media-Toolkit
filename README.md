@@ -1,6 +1,6 @@
-# Media Toolkit 0.6 alpha
+# Media Toolkit 1.0
 
-This Android app works exclusively with photos and still images. The minimum supported version is Android 10. The app runs offline and saves checked copies under Downloads / Media Toolkit. Select locally available files in Android's document picker. A third-party cloud provider may require its own network connection. This is a developer-signed test build. Do not distribute through a store without release testing and licensing review.
+This Android app works exclusively with photos and still images. The minimum supported version is Android 10. The app runs offline and saves checked copies under Downloads / Media Toolkit. Select locally available files in Android's document picker. A third-party cloud provider may require its own network connection. The sideload APK uses the release build type signed with the existing development certificate for upgrades. The unsigned release variant can be built with assembleRelease and signed with your own key. Do not distribute through a store without release testing and licensing review.
 
 ## Build
 
@@ -20,7 +20,7 @@ Use a test device with a matching ABI. Rebuilding with another signing key requi
 
 ## Try it
 
-1. Choose a local JPEG → Target size → 50 KB → Exact → preview. Zoom by tapping the comparison. Export and check 50,000 bytes. At most keeps an eligible smaller original. Optional resizing tries widths of 90%, 75% and 50% only after full-size failure. The first file's staged candidate is reused and each remaining file is checked separately. JPEG and PNG support validated non-rendering padding, up to 1 MB for outputs up to 12 MB. Other formats require natural matches.
+1. Choose a local JPEG → Target size → 50 KB → Exact → preview. Double-tap or pinch to zoom, pan when enlarged and drag the comparison slider. Export and check 50,000 bytes. At most keeps an eligible smaller original. Optional resizing tries widths of 90%, 75% and 50% only after full-size failure. The first file's staged candidate is reused and each remaining file is checked separately. JPEG and PNG support validated non-rendering padding, up to 1 MB for outputs up to 12 MB. Other formats require natural matches.
 2. Select a JPEG → Recompress JPEG → export. The app checks byte-identical reconstruction. Choose that JXL → Restore JPEG. Ordinary pixel-encoded JXL files may lack reconstruction data.
 3. Pick a supported camera original → Convert & compress. Select white balance and exposure, then use Advanced for highlight blending and demosaicing. A half-size sensor development supplies the preview. Choose PNG 16 or TIFF 16 for a 16-bit output. The original stays untouched.
 4. Check Jobs for cancellation, retry from the original, sharing and history. Interrupting a job can leave an unpublished MediaStore row until Android expires it. Review the finished copy before deleting any original.

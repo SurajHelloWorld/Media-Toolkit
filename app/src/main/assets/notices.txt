@@ -1,4 +1,4 @@
-Media Toolkit 0.6 · Third-party notices
+Media Toolkit 1.0 · Third-party notices
 FFmpeg 9.1 — https://ffmpeg.org/ — LGPL 2.1 or later, network and GPL features disabled
 LibRaw 0.21.4 — https://www.libraw.org/ — LGPL option
 Matching archives and build scripts accompany the source package. You may modify and replace the workers and rebuild and sign the application. Reverse engineering for debugging those modifications is permitted.

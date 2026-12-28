@@ -1,6 +1,6 @@
-0.5 debug APK 64,108,194 bytes
 0.6 debug APK 51,227,286 bytes
-Change -20.1%
+1.0 release APK 41,601,068 bytes
+Change -18.8%
 
 Uncompressed file sizes
 lib/arm64-v8a/libandroidx.graphics.path.so 10096
@@ -13,7 +13,7 @@ lib/arm64-v8a/libffprobe.so 2407680
 lib/arm64-v8a/libjxl.so 2020048
 lib/arm64-v8a/libjxl_cms.so 328896
 lib/arm64-v8a/libjxl_threads.so 265080
-lib/arm64-v8a/libjxlcoder.so 2738600
+lib/arm64-v8a/libjxlcoder.so 1687760
 lib/x86_64/libandroidx.graphics.path.so 10760
 lib/x86_64/libbrotlicommon.so 138432
 lib/x86_64/libbrotlidec.so 48304
@@ -24,4 +24,4 @@ lib/x86_64/libffprobe.so 2552928
 lib/x86_64/libjxl.so 2677864
 lib/x86_64/libjxl_cms.so 360448
 lib/x86_64/libjxl_threads.so 261608
-lib/x86_64/libjxlcoder.so 2591248
+lib/x86_64/libjxlcoder.so 1643016

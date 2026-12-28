@@ -32,7 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.*
 
 class MainActivity : ComponentActivity() {
-    private val editor by
+    internal val editor by
         viewModels<Editor> {
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
@@ -49,40 +49,29 @@ class MainActivity : ComponentActivity() {
             var theme by rememberSaveable {
                 mutableStateOf(app.prefs.getString("theme", "System")!!)
             }
-            val dark = theme == "Dark" || theme == "System" && isSystemInDarkTheme()
+            val dark =
+                theme == "Black" || theme == "Dark" || theme == "System" && isSystemInDarkTheme()
             SideEffect {
                 val style = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0)
                 enableEdgeToEdge(style, style)
             }
-            val colors =
-                if (dark)
-                    darkColorScheme(
-                        primary = Color(0xff86dfca),
-                        onPrimary = Color(0xff00382f),
-                        background = Color(0xff111414),
-                        surface = Color(0xff111414),
-                        surfaceContainer = Color(0xff1c2020),
-                        secondaryContainer = Color(0xff214b44),
-                        onSecondaryContainer = Color(0xffaff4e1),
-                        onSurface = Color(0xfff1f4f3),
-                        onSurfaceVariant = Color(0xffbac8c4),
-                    )
-                else
-                    lightColorScheme(
-                        primary = Color(0xff006b60),
-                        onPrimary = Color.White,
-                        background = Color(0xfff7f7f4),
-                        surface = Color(0xfff7f7f4),
-                        surfaceContainer = Color.White,
-                        secondaryContainer = Color(0xffcbeee6),
-                        onSecondaryContainer = Color(0xff004c43),
-                        onSurface = Color(0xff191c1c),
-                        onSurfaceVariant = Color(0xff4e5c58),
-                    )
-            MaterialTheme(colorScheme = colors) {
-                ToolkitScreen(app, editor, theme) {
-                    theme = it
-                    app.prefs.edit { putString("theme", it) }
+            var animate by remember { mutableStateOf(app.prefs.getBoolean("motion", true)) }
+            var buzz by remember { mutableStateOf(app.prefs.getBoolean("touch", true)) }
+            DisposableEffect(app) {
+                val listener =
+                    SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+                        if (key == "motion") animate = prefs.getBoolean(key, true)
+                        if (key == "touch") buzz = prefs.getBoolean(key, true)
+                    }
+                app.prefs.registerOnSharedPreferenceChangeListener(listener)
+                onDispose { app.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+            }
+            CompositionLocalProvider(LocalMotion provides animate, LocalTactile provides buzz) {
+                MaterialTheme(colorScheme = studioColors(dark, theme == "Black")) {
+                    ToolkitScreen(app, editor, theme) {
+                        theme = it
+                        app.prefs.edit { putString("theme", it) }
+                    }
                 }
             }
         }
@@ -104,15 +93,21 @@ fun Hint(text: String) =
 fun Section(text: String) =
     Text(
         text,
-        style = MaterialTheme.typography.titleMedium,
-        color = accent,
+        style = MaterialTheme.typography.titleLarge,
+        fontSize = 19.sp,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onBackground,
         modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
     )
 
 @Composable
 fun Action(text: String, enabled: Boolean = true, click: () -> Unit) {
+    val tick = feedback()
     Button(
-        click,
+        {
+            tick()
+            click()
+        },
         Modifier.fillMaxWidth().heightIn(min = 54.dp),
         enabled = enabled,
         shape = RoundedCornerShape(16.dp),
@@ -164,6 +159,10 @@ fun Link(title: String, desc: String = "", action: () -> Unit) {
 
 @Composable
 fun Choices(labels: List<String>, value: String, select: (String) -> Unit) {
+    if (labels.size == 2) {
+        Segments(labels, value, select)
+        return
+    }
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -202,7 +201,7 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
             o != null -> o.tool.title
             reviewing -> "Selected files"
             tab == 1 -> "Jobs"
-            else -> "Photos"
+            else -> "Media Toolkit"
         }
     fun back() {
         when {
@@ -224,7 +223,15 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                         if (o.tool == Tool.Repack || o.tool == Tool.Restore)
                             "Preserves the original JPEG bitstream, including any private location metadata."
                         else
-                            "Only the primary still is exported. HDR, gain maps, other frames, profiles, auxiliary data and tags may be lost. Output uses standard dynamic range. JPEG and PNG keep supported EXIF by default, including location. Other image outputs can omit those tags."
+                            "Only the primary still is exported. HDR, color profiles and extra frames may be lost.\n\n" +
+                                when {
+                                    o.format !in listOf("JPEG", "PNG") ->
+                                        "This format may lose source metadata."
+                                    o.stripTags ->
+                                        "Source EXIF will be removed, including location."
+                                    else ->
+                                        "Supported EXIF is kept, including location when available."
+                                }
                 )
             },
             confirmButton = {
@@ -248,13 +255,25 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
             modifier = Modifier.imePadding(),
             topBar = {
                 TopAppBar(
+                    colors =
+                        TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background
+                        ),
                     title = {
-                        Text(
-                            title,
-                            fontSize = 26.sp,
-                            maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (root && tab == 0) Mark()
+                            Text(
+                                title,
+                                fontSize = if (root) 26.sp else 21.sp,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                letterSpacing = (-.65).sp,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                        }
                     },
                     navigationIcon = {
                         if (!root)
@@ -271,17 +290,7 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                 )
             },
             bottomBar = {
-                if (root && !wide)
-                    NavigationBar {
-                        labels.forEachIndexed { i, l ->
-                            NavigationBarItem(
-                                tab == i,
-                                { tab = i },
-                                { if (i == 0) Illustration(24.dp) else Icon(Icons.AutoMirrored.Filled.List, null) },
-                                label = { Text(l) },
-                            )
-                        }
-                    }
+                if (root && !wide) Dock(tab, labels) { tab = it }
                 if (!settings && o != null) {
                     Surface(tonalElevation = 1.dp) {
                         Column(
@@ -312,16 +321,22 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                             NavigationRailItem(
                                 tab == i,
                                 { tab = i },
-                                { if (i == 0) Illustration(24.dp) else Icon(Icons.AutoMirrored.Filled.List, null) },
+                                {
+                                    if (i == 0) Illustration(24.dp)
+                                    else Icon(Icons.AutoMirrored.Filled.List, null)
+                                },
                                 label = { Text(l) },
                             )
                         }
                     }
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                StartTransition(
+                    if (o != null && !settings) "editor" else title,
+                    Modifier.weight(1f).fillMaxHeight(),
+                ) {
                     when {
                         !settings && o != null -> EditorPanel(d, o, vm, wide)
                         root && tab == 1 ->
-                            History(app, jobs) { e ->
+                            History(app, jobs, { pick() }) { e ->
                                 tab = 0
                                 vm.reset(Draft(listOf(e.source), e.options))
                             }
@@ -336,34 +351,9 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                                 ) {
                                     when {
                                         settings -> {
-                                            Section("Appearance")
-                                            Choices(
-                                                listOf("System", "Light", "Dark"),
-                                                theme,
-                                                changeTheme,
-                                            )
-                                            Section("Storage")
-                                            Hint(
-                                                "Copies are saved in Downloads / Media Toolkit. Clearing history keeps your exports."
-                                            )
-                                            OutlinedButton({
-                                                app.save { items -> items.filter { it.active } }
-                                            }) {
-                                                Text("Clear history")
-                                            }
-                                            Section("Supported formats")
-                                            Hint(
-                                                "Still images · JPEG, PNG, JPEG XL, JP2, TIFF and device HEIF. Read WebP and compatible RAW sensor files. HEIC output needs a device encoder. RAW development produces rendered copies."
-                                            )
-                                            Section("Privacy")
-                                            Hint(
-                                                "Processing stays on this device. No account or Internet access. Choose local files for offline use."
-                                            )
+                                            Preferences(app, theme, changeTheme)
                                         }
-                                        d.busy -> {
-                                            LinearProgressIndicator(Modifier.fillMaxWidth())
-                                            Text("Reading files…")
-                                        }
+                                        d.busy -> Processing("Reading photos…")
                                         else -> {
                                             if (d.message.isNotEmpty())
                                                 Text(
@@ -371,35 +361,31 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                                                     color = MaterialTheme.colorScheme.error,
                                                 )
                                             if (reviewing) Files(d, vm)
-                                            if (d.sources.isEmpty())
-                                                Action("Choose photos") { pick() }
+                                            if (d.sources.isEmpty()) PhotoHero { pick() }
+                                            if (!reviewing && jobs.isNotEmpty()) {
+                                                val job =
+                                                    jobs.firstOrNull { it.active } ?: jobs.first()
+                                                if (job.active)
+                                                    Box(Modifier.clickable { tab = 1 }) {
+                                                        Processing(job.status)
+                                                    }
+                                                else
+                                                    Link(
+                                                        "Recent export",
+                                                        job.source.name + " · " + job.status,
+                                                    ) {
+                                                        tab = 1
+                                                    }
+                                            }
                                             if (!reviewing || d.sources.isNotEmpty()) {
                                                 Section(
                                                     if (reviewing) "Choose an action"
                                                     else "Image tools"
                                                 )
-                                                Tool.entries
-                                                    .filter { tool ->
-                                                        d.sources.all(tool::acceptsSource)
-                                                    }
-                                                    .forEach { tool ->
-                                                        Link(tool.title, tool.description) {
-                                                            if (reviewing) vm.choose(tool)
-                                                            else pick(tool)
-                                                        }
-                                                    }
+                                                ToolList(d.sources) { tool ->
+                                                    if (reviewing) vm.choose(tool) else pick(tool)
+                                                }
                                             }
-                                            if (!reviewing)
-                                                jobs
-                                                    .firstOrNull { it.active }
-                                                    ?.let {
-                                                        Link(
-                                                            "Continue",
-                                                            it.source.name + " · " + it.status,
-                                                        ) {
-                                                            tab = 1
-                                                        }
-                                                    }
                                         }
                                     }
                                 }

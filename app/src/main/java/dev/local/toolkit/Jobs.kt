@@ -22,6 +22,8 @@ data class Entry(
     val length: Long = 0,
     val info: String = "",
     val prepared: String? = null,
+    val started: Long = 0,
+    val elapsed: Long = 0,
 )
 
 // Older versions stored other job types. Ignore retired tools before decoding the enum.
@@ -182,17 +184,25 @@ class ExportService : Service() {
 
     private suspend fun process(e: Entry) {
         val out = File(e.prepared ?: File(cacheDir, "media-" + e.id + "." + e.options.ext).path)
+        val started = SystemClock.elapsedRealtime()
         fun update(result: Entry) {
-            app.save { list -> list.map { if (it.id == e.id) result else it } }
+            app.save { list ->
+                list.map {
+                    if (it.id == e.id)
+                        result.copy(elapsed = SystemClock.elapsedRealtime() - started)
+                    else it
+                }
+            }
         }
         var last = ""
         fun stage(text: String) {
             if (text == last) return
             last = text
             app.entries.update { list ->
-                list.map { if (it.id == e.id) e.copy(status = text) else it }
+                list.map { if (it.id == e.id) e.copy(status = text, started = started) else it }
             }
-            getSystemService(NotificationManager::class.java).notify(22, notification(text))
+            getSystemService(NotificationManager::class.java)
+                .notify(22, notification("$text · ${e.source.name}"))
         }
         try {
             e.options.editIssue(e.source)?.let { error(it) }
@@ -319,6 +329,7 @@ class Editor(private val app: Toolkit) : ViewModel() {
                     else if (list.any { it.alpha } || list.first().mime == "image/png") "PNG"
                     else "JPEG",
                     list.first().w.toString(),
+                    stripTags = app.prefs.getBoolean("removeExif", false),
                 ),
             )
         )

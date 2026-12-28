@@ -1,4 +1,4 @@
-package: name='dev.local.toolkit' versionCode='6' versionName='0.6.0-alpha' platformBuildVersionName='17' platformBuildVersionCode='37' compileSdkVersion='37' compileSdkVersionCodename='17'
+package: name='dev.local.toolkit' versionCode='10' versionName='1.0.0' platformBuildVersionName='17' platformBuildVersionCode='37' compileSdkVersion='37' compileSdkVersionCodename='17'
 sdkVersion:'29'
 targetSdkVersion:'37'
 uses-permission: name='android.permission.FOREGROUND_SERVICE'

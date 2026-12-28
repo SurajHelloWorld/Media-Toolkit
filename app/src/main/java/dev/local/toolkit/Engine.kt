@@ -108,7 +108,9 @@ suspend fun Context.decode(
 }
 
 suspend fun Context.encode(s: Source, o: Options, file: File, stage: (String) -> Unit): Candidate {
-    val tags = if (o.stripTags) emptyMap() else readImageTags(s)
+    val tags =
+        if (o.stripTags || o.tool == Tool.Repack || o.tool == Tool.Restore) emptyMap()
+        else readImageTags(s)
     val widths =
         if (o.target && o.allowResize && o.format in listOf("JPEG", "PNG", "HEIC", "JPEG XL"))
             listOf(0, max(1, s.w * 90 / 100), max(1, s.w * 75 / 100), max(1, s.w / 2)).distinct()
@@ -163,7 +165,13 @@ private suspend fun Context.encodeWidth(
     val png = o.format == "PNG"
     val fixed = png || (o.format == "JPEG XL" && o.lossless)
     val target = if (o.target) o.bytes!! else 0L
-    val same = s.mime == o.outputMime && !o.lossless && !o.stripTags && o.effectiveCrop == 100 && o.rotation == 0 && !o.flip
+    val same =
+        s.mime == o.outputMime &&
+            !o.lossless &&
+            !o.stripTags &&
+            o.effectiveCrop == 100 &&
+            o.rotation == 0 &&
+            !o.flip
     if (o.target && same && accepts(s.size, target, o.exact)) {
         require(s.w.toLong() * s.h <= Runtime.getRuntime().maxMemory() / 10) {
             "Image exceeds the verification memory budget. Resize first."

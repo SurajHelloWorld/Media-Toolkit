@@ -5,11 +5,11 @@ import java.util.Locale
 import java.util.zip.CRC32
 
 enum class Tool(val title: String, val description: String) {
-    Resize("Resize image", "Set a width in pixels or scale by percentage"),
-    Quality("Convert & compress", "Choose a format and adjust image quality"),
-    Target("Target size", "Match an exact byte count or stay under a limit"),
+    Resize("Resize image", "Scale by pixels or percentage"),
+    Quality("Convert & compress", "Change format and quality"),
+    Target("Target size", "Exact size or upload limit"),
     Repack("Recompress JPEG", "Create a reversible JPEG XL copy"),
-    Restore("Restore JPEG", "Recover the original JPEG from a reversible JPEG XL");
+    Restore("Restore JPEG", "Recover the original from JPEG XL");
 
     fun acceptsSource(source: Source) =
         when (this) {
