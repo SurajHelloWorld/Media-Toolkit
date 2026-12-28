@@ -9,6 +9,8 @@ import androidx.core.net.toUri
 import androidx.heifwriter.HeifWriter
 import com.awxkee.jxlcoder.*
 import java.io.*
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
 import kotlin.math.*
 import kotlinx.coroutines.*
@@ -169,7 +171,7 @@ suspend fun Context.encode(s: Source, o: Options, file: File, stage: (String) ->
                 }
             }
         if (score > bestScore || (score == bestScore && width > (selected?.width ?: 0))) {
-            trial.copyTo(file, overwrite = true)
+            Files.move(trial.toPath(), file.toPath(), REPLACE_EXISTING)
             selected = result.copy(file = file, width = width)
             bestScore = score
         }
@@ -204,7 +206,10 @@ suspend fun Context.encode(s: Source, o: Options, file: File, stage: (String) ->
                 if (index !in tested) attempt(index)
             }
         }
-        val winner = checkNotNull(selected)
+        val selectedFile = checkNotNull(selected)
+        val winner =
+            if (selectedFile.quality == null) selectedFile
+            else selectedFile.copy(info = finishCandidate(file, o, tags, selectedFile.info))
         return if (comparisons > 1)
             winner.copy(
                 info = winner.info + "\nCompared $comparisons JPEG previews for detail and color"
@@ -316,7 +321,7 @@ private suspend fun Context.encodeWidth(
         )
     fidelity?.capture(bitmap)
     val saveExif = o.format in listOf("JPEG", "PNG")
-    val tmp = File(file.path + ".trial")
+    val tmp = if (o.target) File(file.path + ".trial") else file
     var best = -1
     var smallest = Long.MAX_VALUE
     try {
@@ -373,14 +378,17 @@ private suspend fun Context.encodeWidth(
                         )
                     )
                 }
-            if (saveExif) writeImageTags(tmp, tags, bitmap.width, bitmap.height)
+            // Fresh PNG/JPEG encodes have no source EXIF. Restoring it adds bytes,
+            // so an oversized trial can skip the metadata rewrite.
+            if (saveExif && (!o.target || tmp.length() <= target))
+                writeImageTags(tmp, tags, bitmap.width, bitmap.height)
             val n = tmp.length()
             smallest = min(smallest, n)
             val gap = target - n
             val shortGap = o.canFit && o.exact && gap in 1L..(if (png) 11L else 3L)
             if (!o.target || (n <= target && !shortGap)) {
                 if (q > best) {
-                    tmp.copyTo(file, true)
+                    if (o.target) Files.move(tmp.toPath(), file.toPath(), REPLACE_EXISTING)
                     best = q
                 }
                 low = q + 1
@@ -388,37 +396,53 @@ private suspend fun Context.encodeWidth(
             if (!o.target || fixed || best == 100) break
         }
         if (best < 0) throw SizeMiss(smallest)
-        var info =
+        val info =
             "${bitmap.width} × ${bitmap.height} · " +
                 if (fixed) o.format else "${o.format} quality $best"
-        if (o.target && o.exact && file.length() != target) {
-            require(png || o.format == "JPEG") {
-                "Measured ${file.length()} bytes. Exact padding is unavailable. Use At most."
-            }
-            val gap = target - file.length()
-            require(gap <= 1_000_000 && target <= 12_000_000) {
-                "Found ${file.length()} bytes. Padding exceeds the safety limit. Use At most."
-            }
-            val raw = file.readBytes()
-            val padded =
-                pad(raw, target.toInt(), png)
-                    ?: error("Found ${raw.size} bytes. Padding cannot fit. Use At most.")
-            verifyPadding(raw, padded)
-            file.writeBytes(padded)
-            info += " · $gap padding bytes"
-        }
-        val metadata =
-            when {
-                o.stripTags -> "Source EXIF omitted"
-                saveExif -> imageTagReport(file, tags)
-                tags.isNotEmpty() -> "This output cannot carry the source EXIF tags"
-                else -> "No supported source EXIF tags found"
-            }
-        return Candidate(file, "$info\n$metadata", quality = best)
+        return Candidate(
+            file,
+            if (o.canFit) info else finishCandidate(file, o, tags, info),
+            quality = best,
+        )
     } finally {
         bitmap.recycle()
-        tmp.delete()
+        if (o.target) tmp.delete()
     }
+}
+
+private fun finishCandidate(
+    file: File,
+    o: Options,
+    tags: Map<String, String>,
+    info: String,
+): String {
+    var paddingInfo = ""
+    if (o.target && o.exact && file.length() != o.bytes) {
+        val target = checkNotNull(o.bytes)
+        val png = o.format == "PNG"
+        require(png || o.format == "JPEG") {
+            "Measured ${file.length()} bytes. Exact padding is unavailable. Use At most."
+        }
+        val gap = target - file.length()
+        require(gap <= 1_000_000 && target <= 12_000_000) {
+            "Found ${file.length()} bytes. Padding exceeds the safety limit. Use At most."
+        }
+        val raw = file.readBytes()
+        val padded =
+            pad(raw, target.toInt(), png)
+                ?: error("Found ${raw.size} bytes. Padding cannot fit. Use At most.")
+        verifyPadding(raw, padded)
+        file.writeBytes(padded)
+        paddingInfo = " · $gap padding bytes"
+    }
+    val metadata =
+        when {
+            o.stripTags -> "Source EXIF omitted"
+            o.format in listOf("JPEG", "PNG") -> imageTagReport(file, tags)
+            tags.isNotEmpty() -> "This output cannot carry the source EXIF tags"
+            else -> "No supported source EXIF tags found"
+        }
+    return "$info$paddingInfo\n$metadata"
 }
 
 private fun verifyPadding(raw: ByteArray, padded: ByteArray) {
