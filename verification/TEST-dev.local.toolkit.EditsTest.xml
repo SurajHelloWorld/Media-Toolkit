@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.local.toolkit.EditsTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-28T06:04:37.527Z" hostname="fb95a1cfdee2" time="0.044">
+<testsuite name="dev.local.toolkit.EditsTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-28T11:12:08.419Z" hostname="fb95a1cfdee2" time="0.193">
   <properties/>
-  <testcase name="encodingAndVideoCompressionHaveDedicatedEntryPoints" classname="dev.local.toolkit.EditsTest" time="0.039"/>
-  <testcase name="decodeExposesOnlyPcmContainers" classname="dev.local.toolkit.EditsTest" time="0.0"/>
-  <testcase name="percentagesApplyPerSourceAndTransformsAffectOutputSize" classname="dev.local.toolkit.EditsTest" time="0.004"/>
+  <testcase name="onlyStillImagesCanStartJobs" classname="dev.local.toolkit.EditsTest" time="0.001"/>
+  <testcase name="upgradeKeepsPhotoJobsInMixedHistory" classname="dev.local.toolkit.EditsTest" time="0.186"/>
+  <testcase name="percentagesApplyPerSourceAndTransformsAffectOutputSize" classname="dev.local.toolkit.EditsTest" time="0.003"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

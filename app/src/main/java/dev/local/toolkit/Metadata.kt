@@ -5,8 +5,6 @@ import androidx.core.net.toUri
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.IOException
-import java.util.Locale
-import org.json.JSONObject
 
 // Copy descriptive and capture tags. The encoder owns layout and color fields.
 private val exifTags =
@@ -91,51 +89,6 @@ fun imageTagReport(file: File, tags: Map<String, String>): String {
         tags.keys.mapNotNull { key -> result.getAttribute(key)?.let { key to it } }.toMap(),
     )
 }
-
-private val generatedTags =
-    setOf(
-        "major_brand",
-        "minor_version",
-        "compatible_brands",
-        "encoder",
-        "encoder_settings",
-        "handler_name",
-        "vendor_id",
-        "duration",
-        "rotate",
-        "language",
-    )
-
-fun mediaTags(probe: JSONObject): Map<String, String> = buildMap {
-    fun read(tags: JSONObject?) {
-        if (tags == null) return
-        for (key in tags.keys()) {
-            val name = key.lowercase(Locale.ROOT)
-            val value = tags.optString(key)
-            if (
-                name !in generatedTags &&
-                    name.matches(Regex("[a-z0-9_. -]{1,80}")) &&
-                    value.isNotBlank() &&
-                    value.length <= 8192 &&
-                    '\u0000' !in value
-            ) {
-                put(name, value)
-            }
-        }
-    }
-    val streams = probe.optJSONArray("streams")
-    for (index in 0 until (streams?.length() ?: 0)) {
-        val stream = streams?.optJSONObject(index)
-        if (stream?.optString("codec_type") == "audio") {
-            read(stream.optJSONObject("tags"))
-            break
-        }
-    }
-    read(probe.optJSONObject("format")?.optJSONObject("tags"))
-}
-
-fun metadataArguments(tags: Map<String, String>) =
-    tags.flatMap { (key, value) -> listOf("-metadata", "$key=$value") }
 
 fun metadataReport(original: Map<String, String>, output: Map<String, String>): String {
     if (original.isEmpty()) return "No supported descriptive tags found"

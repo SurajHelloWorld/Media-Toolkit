@@ -2,13 +2,10 @@ package dev.local.toolkit
 
 import android.content.*
 import android.graphics.*
-import android.media.*
 import android.net.Uri
 import android.provider.*
 import androidx.core.net.toUri
 import androidx.heifwriter.HeifWriter
-import androidx.media3.common.MediaItem
-import androidx.media3.transformer.*
 import com.awxkee.jxlcoder.*
 import java.io.*
 import java.security.MessageDigest
@@ -17,7 +14,6 @@ import kotlinx.coroutines.*
 
 suspend fun Context.readSource(uri: Uri): Source {
     val r = contentResolver
-    runCatching { r.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
     var name = "Media"
     var length = -1L
     r.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
@@ -28,86 +24,42 @@ suspend fun Context.readSource(uri: Uri): Source {
             }
         }
     val mime = r.getType(uri) ?: ""
+    require(mime.isEmpty() || mime.startsWith("image/") || mime == "application/octet-stream") {
+        "Choose a still image."
+    }
     val s = Source(uri.toString(), name, length, mime)
     inspectNative(s)?.let {
         return it
     }
-    if (mime.startsWith("image/")) {
-        var w = 0
-        var h = 0
-        val probe =
-            ImageDecoder.decodeBitmap(ImageDecoder.createSource(r, uri)) { decoder, info, _ ->
-                require(
-                    !info.isAnimated &&
-                        info.mimeType in
-                            listOf(
-                                "image/jpeg",
-                                "image/png",
-                                "image/webp",
-                                "image/heic",
-                                "image/heif",
-                                "image/avif",
-                            )
-                ) {
-                    "Choose a supported still image."
-                }
-                w = info.size.width
-                h = info.size.height
-                decoder.setTargetSampleSize(max(1, max(w, h) / 128))
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+    var detected = mime
+    var w = 0
+    var h = 0
+    val probe =
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(r, uri)) { decoder, info, _ ->
+            require(
+                !info.isAnimated &&
+                    info.mimeType in
+                        listOf(
+                            "image/jpeg",
+                            "image/png",
+                            "image/webp",
+                            "image/heic",
+                            "image/heif",
+                            "image/avif",
+                        )
+            ) {
+                "Choose a supported still image."
             }
-        return s.copy(w = w, h = h, alpha = probe.hasAlpha(), details = "$w × $h")
-    }
-    require(mime.startsWith("audio/") || mime.startsWith("video/")) { "Unsupported media type" }
-    val ex = MediaExtractor()
-    try {
-        ex.setDataSource(this, uri, null)
-        val tracks = (0 until ex.trackCount).map { ex.getTrackFormat(it) }
-        val v =
-            tracks.firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("video") == true }
-        val a =
-            tracks.firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("audio") == true }
-        require(a != null || v != null) { "No readable media tracks" }
-        require((v != null) == mime.startsWith("video/")) { "Unexpected track type" }
-        val w = v?.getInteger(MediaFormat.KEY_WIDTH) ?: 0
-        val h = v?.getInteger(MediaFormat.KEY_HEIGHT) ?: 0
-        fun intField(key: String) = runCatching { v?.getInteger(key) ?: 0 }.getOrDefault(0)
-        val fps =
-            runCatching { v?.getNumber(MediaFormat.KEY_FRAME_RATE)?.toFloat() ?: 0f }
-                .getOrDefault(0f)
-        val hdr =
-            intField(MediaFormat.KEY_COLOR_TRANSFER) in
-                listOf(MediaFormat.COLOR_TRANSFER_ST2084, MediaFormat.COLOR_TRANSFER_HLG) ||
-                v?.containsKey(MediaFormat.KEY_HDR_STATIC_INFO) == true
-        val desc =
-            listOfNotNull(
-                    v?.let { "$w × $h · " + it.getString(MediaFormat.KEY_MIME) },
-                    a?.let {
-                        "${it.getInteger(MediaFormat.KEY_SAMPLE_RATE)} Hz · ${it.getInteger(MediaFormat.KEY_CHANNEL_COUNT)} ch"
-                    },
-                )
-                .joinToString(" · ")
-        val ms =
-            tracks.maxOfOrNull {
-                runCatching { it.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L)
-            }!! / 1000
-        return s.copy(
-            w = w,
-            h = h,
-            duration = ms,
-            details =
-                "$desc · ${ms/1000}s" +
-                    (if (fps > 0) " · $fps fps" else "") +
-                    (if (hdr) " · HDR" else ""),
-            videoMime = v?.getString(MediaFormat.KEY_MIME),
-            fps = fps,
-            profile = intField(MediaFormat.KEY_PROFILE),
-            level = intField(MediaFormat.KEY_LEVEL),
-            hdr = hdr,
-        )
-    } finally {
-        ex.release()
-    }
+            detected = info.mimeType
+            w = info.size.width
+            h = info.size.height
+            decoder.setTargetSampleSize(max(1, max(w, h) / 128))
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+    val result =
+        s.copy(mime = detected, w = w, h = h, alpha = probe.hasAlpha(), details = "$w × $h")
+    probe.recycle()
+    return result
 }
 
 data class Candidate(val file: File, val info: String)
@@ -211,7 +163,7 @@ private suspend fun Context.encodeWidth(
     val png = o.format == "PNG"
     val fixed = png || (o.format == "JPEG XL" && o.lossless)
     val target = if (o.target) o.bytes!! else 0L
-    val same = s.mime == o.outputMime && !o.lossless && !o.stripTags
+    val same = s.mime == o.outputMime && !o.lossless && !o.stripTags && o.effectiveCrop == 100 && o.rotation == 0 && !o.flip
     if (o.target && same && accepts(s.size, target, o.exact)) {
         require(s.w.toLong() * s.h <= Runtime.getRuntime().maxMemory() / 10) {
             "Image exceeds the verification memory budget. Resize first."
@@ -338,100 +290,6 @@ private suspend fun Context.encodeWidth(
     }
 }
 
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-suspend fun Context.transcode(
-    s: Source,
-    o: Options,
-    file: File,
-    route: Route,
-    stage: (String) -> Unit,
-) =
-    withContext(Dispatchers.Main) {
-        val done = CompletableDeferred<Pair<String?, String?>>()
-
-        val actual = java.util.concurrent.atomic.AtomicReference<String?>()
-        val decoder =
-            DefaultDecoderFactory.Builder(this@transcode)
-                .setEnableDecoderFallback(true)
-                .setMediaCodecSelector { mime, secure, tunnel ->
-                    val decoders =
-                        androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT
-                            .getDecoderInfos(mime, secure, tunnel)
-                    if (!mime.startsWith("video/")) decoders.sortedByDescending { it.softwareOnly }
-                    else decoders.filter { it.name == route.decoder.name }
-                }
-                .setListener { name, _ -> if (route.decoder.name == name) actual.set(name) }
-                .build()
-        val encoder =
-            DefaultEncoderFactory.Builder(this@transcode)
-                .setEnableFallback(false)
-                .setVideoEncoderSelector { mime ->
-                    com.google.common.collect.ImmutableList.copyOf(
-                        EncoderUtil.getSupportedEncoders(mime).filter {
-                            it.name == route.encoder.name
-                        }
-                    )
-                }
-                .setRequestedAudioEncoderSettings(
-                    AudioEncoderSettings.Builder().setBitrate(o.audioRate * 1000).build()
-                )
-        if (o.video)
-            encoder.setRequestedVideoEncoderSettings(
-                VideoEncoderSettings.Builder().setBitrate(o.videoRate.toInt() * 1000).build()
-            )
-        val builder =
-            Transformer.Builder(this@transcode)
-                .setAssetLoaderFactory(
-                    DefaultAssetLoaderFactory(
-                        this@transcode,
-                        decoder,
-                        androidx.media3.common.util.Clock.DEFAULT,
-                        null,
-                    )
-                )
-                .setEncoderFactory(encoder.build())
-        if (o.video) builder.setVideoMimeType(o.outputCodec)
-        if (o.tool != Tool.Mute) builder.setAudioMimeType("audio/mp4a-latm")
-        val transformer =
-            builder
-                .addListener(
-                    object : Transformer.Listener {
-                        override fun onCompleted(
-                            composition: Composition,
-                            exportResult: ExportResult,
-                        ) {
-                            done.complete(actual.get() to exportResult.videoEncoderName)
-                        }
-
-                        override fun onError(
-                            composition: Composition,
-                            exportResult: ExportResult,
-                            exportException: ExportException,
-                        ) {
-                            done.completeExceptionally(exportException)
-                        }
-                    }
-                )
-                .build()
-        val item =
-            EditedMediaItem.Builder(MediaItem.fromUri(s.uri))
-                .setRemoveVideo(!o.video)
-                .setRemoveAudio(o.tool == Tool.Mute)
-                .build()
-        try {
-            transformer.start(item, file.absolutePath)
-            val progress = ProgressHolder()
-            while (!done.isCompleted) {
-                if (transformer.getProgress(progress) == Transformer.PROGRESS_STATE_AVAILABLE)
-                    stage("${route.label} · ${progress.progress}%")
-                delay(350)
-            }
-            done.await()
-        } finally {
-            if (!done.isCompleted) transformer.cancel()
-        }
-    }
-
 private suspend fun digest(input: InputStream): ByteArray =
     input.use {
         val md = MessageDigest.getInstance("SHA-256")
@@ -449,8 +307,8 @@ suspend fun Context.publish(s: Source, o: Options, file: File): Uri {
     val r = contentResolver
     require(file.length() > 0) { "Empty output" }
     if (o.target) require(accepts(file.length(), o.bytes!!, o.exact)) { "Byte check failed" }
-    if (o.image && o.format in listOf("TIFF 16", "PNG 16", "JP2")) validateStill(file, o, s)
-    else if (o.image) {
+    if (o.format in listOf("TIFF 16", "PNG 16", "JP2")) validateStill(file, o, s)
+    else {
         val decoded =
             (if (o.ext == "jxl") JxlCoder.decode(file.readBytes())
             else BitmapFactory.decodeFile(file.path)) ?: error("Unreadable image")
@@ -466,8 +324,6 @@ suspend fun Context.publish(s: Source, o: Options, file: File): Uri {
                 decoded.height == s.w
         require(oriented || preservedRotation) { "Unexpected image dimensions" }
         decoded.recycle()
-    } else if (o.video) {
-        verifyVideo(file, s, o)
     }
     val values =
         ContentValues().apply {
@@ -510,53 +366,6 @@ suspend fun Context.publish(s: Source, o: Options, file: File): Uri {
     } catch (t: Throwable) {
         runCatching { r.delete(uri, null, null) }
         throw t
-    }
-}
-
-fun verifyVideo(file: File, s: Source, o: Options) {
-    val ex = MediaExtractor()
-    try {
-        ex.setDataSource(file.path)
-        val tracks =
-            (0 until ex.trackCount).map { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME) }
-        require(
-            o.outputCodec in tracks &&
-                (o.video || "audio/mp4a-latm" in tracks) &&
-                (o.tool != Tool.Mute || tracks.size == 1) &&
-                (o.tool != Tool.Video || !s.details.contains(" Hz") || "audio/mp4a-latm" in tracks)
-        ) {
-            "Unexpected output tracks"
-        }
-        val video = ex.getTrackFormat(tracks.indexOf(o.outputCodec))
-        val width = video.getInteger(MediaFormat.KEY_WIDTH)
-        val height = video.getInteger(MediaFormat.KEY_HEIGHT)
-        require((s.w == width && s.h == height) || (s.h == width && s.w == height)) {
-            "Video dimensions changed."
-        }
-        if (s.duration > 0 && video.containsKey(MediaFormat.KEY_DURATION))
-            require(abs(video.getLong(MediaFormat.KEY_DURATION) / 1000 - s.duration) < 1000) {
-                "Video duration changed."
-            }
-        ex.selectTrack(tracks.indexOf(o.outputCodec))
-        require(ex.sampleSize > 0) { "Empty track" }
-    } finally {
-        ex.release()
-    }
-    if (!o.copyVideo) {
-        val reader = android.media.MediaMetadataRetriever()
-        try {
-            reader.setDataSource(file.path)
-            val frame =
-                reader.getScaledFrameAtTime(
-                    0,
-                    android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    320,
-                    180,
-                ) ?: error("The exported video could not be decoded on this device.")
-            frame.recycle()
-        } finally {
-            reader.release()
-        }
     }
 }
 

@@ -4,20 +4,19 @@ import java.io.ByteArrayOutputStream
 import java.util.Locale
 import java.util.zip.CRC32
 
-enum class Tool(val title: String, val mime: String) {
-    Resize("Resize image", "image"),
-    Quality("Convert image", "image"),
-    Target("Target size", "image"),
-    Repack("Lossless JPEG recompression", "image"),
-    Restore("Reconstruct JPEG", "image"),
-    Audio("Encode audio", "audio"),
-    Video("Compress video", "video"),
-    Decode("Decode to PCM", "audio"),
-    Extract("Extract audio", "video"),
-    Mute("Remove audio", "video");
+enum class Tool(val title: String, val description: String) {
+    Resize("Resize image", "Set a width in pixels or scale by percentage"),
+    Quality("Convert & compress", "Choose a format and adjust image quality"),
+    Target("Target size", "Match an exact byte count or stay under a limit"),
+    Repack("Recompress JPEG", "Create a reversible JPEG XL copy"),
+    Restore("Restore JPEG", "Recover the original JPEG from a reversible JPEG XL");
 
-    val availableForNewJobs
-        get() = this != Mute && this != Extract
+    fun acceptsSource(source: Source) =
+        when (this) {
+            Repack -> source.mime == "image/jpeg"
+            Restore -> source.mime == "image/jxl"
+            else -> source.mime.startsWith("image/")
+        }
 }
 
 data class Source(
@@ -27,14 +26,8 @@ data class Source(
     val mime: String,
     val w: Int = 0,
     val h: Int = 0,
-    val duration: Long = 0,
     val details: String = "",
     val alpha: Boolean = false,
-    val videoMime: String? = null,
-    val fps: Float = 0f,
-    val profile: Int = 0,
-    val level: Int = 0,
-    val hdr: Boolean = false,
 )
 
 data class Options(
@@ -46,12 +39,6 @@ data class Options(
     val unit: String = "KB",
     val exact: Boolean = true,
     val minQuality: Int = 40,
-    val videoRate: String = "4800",
-    val audioRate: Int = 128,
-    val preset: String = "Balanced",
-    val rate: String? = null,
-    val depth: String? = "16-bit",
-    val vorbis: Int = 5,
     val stripTags: Boolean = false,
     val autoWB: Boolean = false,
     val highlights: Boolean = false,
@@ -59,36 +46,18 @@ data class Options(
     val ev: Int = 0,
     val lossless: Boolean = false,
     val effort: Int = 5,
-    val acceleration: String? = null,
-    val copyVideo: Boolean = false,
-    val hevc: Boolean = false,
     val allowResize: Boolean = false,
     val resizePercent: Boolean = false,
     val cropPercent: Int = 100,
     val rotation: Int = 0,
     val flip: Boolean = false,
 ) {
-    val image
-        get() = tool.mime == "image"
-
-    val video
-        get() = tool == Tool.Video || tool == Tool.Mute
-
     val target
         get() = tool == Tool.Target
 
     val ext
         get() =
             when {
-                video -> "mp4"
-                !image ->
-                    when (audioFormat) {
-                        "WAV" -> "wav"
-                        "Wave64" -> "w64"
-                        "Ogg Vorbis" -> "ogg"
-                        "FLAC" -> "flac"
-                        else -> "m4a"
-                    }
                 tool == Tool.Repack || format == "JPEG XL" -> "jxl"
                 format == "JP2" -> "jp2"
                 format == "TIFF 16" -> "tif"
@@ -117,18 +86,9 @@ data class Options(
     fun valid() =
         when {
             target -> bytes != null
-            !image && !video && rate != null -> rate.toIntOrNull() in 8000..384000
             tool == Tool.Resize -> width.toIntOrNull() in 1..(if (resizePercent) 400 else 12000)
-            video -> videoRate.toIntOrNull() in 100..100000
             else -> true
         }
-
-    fun estimate(s: Source) =
-        if (s.duration > 0 && !image)
-            s.duration *
-                ((if (video) videoRate.toLongOrNull() ?: 0 else 0) +
-                    (if (tool == Tool.Mute) 0 else audioRate)) / 8
-        else null
 }
 
 fun size(n: Long) =

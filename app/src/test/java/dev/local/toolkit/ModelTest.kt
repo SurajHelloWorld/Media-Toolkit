@@ -15,9 +15,5 @@ class ModelTest {
         assertEquals(a.bytes, a.copy(unit = "MB", amount = "0.05").bytes)
         assertNull(a.copy(amount = "0.0001").bytes)
         assertFalse(a.copy(amount = "-1").valid())
-        assertEquals(
-            73920000L,
-            Options(Tool.Video).estimate(Source("", "", 0, "", duration = 120000)),
-        )
     }
 }

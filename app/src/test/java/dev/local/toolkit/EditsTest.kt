@@ -25,23 +25,22 @@ class EditsTest {
     }
 
     @Test
-    fun decodeExposesOnlyPcmContainers() {
-        val options = Options(Tool.Decode, format = "AAC")
-        assertEquals(listOf("WAV", "Wave64"), options.audioOutputChoices)
-        assertEquals("wav", options.ext)
-        assertEquals("w64", options.copy(format = "Wave64").ext)
+    fun onlyStillImagesCanStartJobs() {
+        assertEquals(5, Tool.entries.size)
+        for (tool in Tool.entries) {
+            assertFalse(tool.acceptsSource(still.copy(mime = "audio/flac")))
+            assertFalse(tool.acceptsSource(still.copy(mime = "video/mp4")))
+        }
+        assertFalse(Tool.Repack.acceptsSource(still))
+        assertTrue(Tool.Repack.acceptsSource(still.copy(mime = "image/jpeg")))
+        assertTrue(Tool.Restore.acceptsSource(still.copy(mime = "image/jxl")))
     }
 
     @Test
-    fun encodingAndVideoCompressionHaveDedicatedEntryPoints() {
-        assertEquals(listOf("AAC", "Ogg Vorbis", "FLAC"), Options(Tool.Audio).audioOutputChoices)
-        assertEquals(
-            listOf(Tool.Audio, Tool.Decode),
-            Tool.entries.filter { it.mime == "audio" && it.availableForNewJobs },
-        )
-        assertEquals(
-            listOf(Tool.Video),
-            Tool.entries.filter { it.mime == "video" && it.availableForNewJobs },
-        )
+    fun upgradeKeepsPhotoJobsInMixedHistory() {
+        val photo = Entry(still, Options(Tool.Resize, width = "320"), active = false)
+        val json = com.google.gson.Gson().toJson(photo)
+        val old = json.replace("Resize", "Video")
+        assertEquals(listOf(photo), imageHistory("[$old,$json,{}]"))
     }
 }

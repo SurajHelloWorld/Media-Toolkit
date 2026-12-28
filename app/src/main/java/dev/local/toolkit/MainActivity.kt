@@ -122,9 +122,9 @@ fun Action(text: String, enabled: Boolean = true, click: () -> Unit) {
 }
 
 @Composable
-fun Illustration(kind: String) {
+fun Illustration(side: Dp = 48.dp) {
     val ink = accent
-    Canvas(Modifier.size(48.dp)) {
+    Canvas(Modifier.size(side)) {
         val u = size.width / 48f
         fun line(x: Int, y: Int, a: Int, b: Int) =
             drawLine(ink, Offset(x * u, y * u), Offset(a * u, b * u), 2 * u, StrokeCap.Round)
@@ -135,35 +135,16 @@ fun Illustration(kind: String) {
             CornerRadius(6 * u),
             style = Stroke(2 * u),
         )
-        when (kind) {
-            "Image" -> {
-                drawCircle(ink, 3 * u, Offset(33 * u, 17 * u), style = Stroke(2 * u))
-                line(3, 34, 15, 21)
-                line(15, 21, 26, 32)
-                line(26, 32, 32, 26)
-                line(32, 26, 44, 37)
-            }
-            "Audio" ->
-                listOf(3, 7, 12, 5, 9, 4, 2).forEachIndexed { i, n ->
-                    line(9 + i * 5, 24 - n, 9 + i * 5, 24 + n)
-                }
-            else -> {
-                line(3, 14, 45, 14)
-                line(3, 34, 45, 34)
-                for (i in 11..39 step 9) {
-                    line(i, 7, i, 14)
-                    line(i, 34, i, 41)
-                }
-                line(21, 19, 21, 29)
-                line(21, 19, 29, 24)
-                line(21, 29, 29, 24)
-            }
-        }
+        drawCircle(ink, 3 * u, Offset(33 * u, 17 * u), style = Stroke(2 * u))
+        line(3, 34, 15, 21)
+        line(15, 21, 26, 32)
+        line(26, 32, 32, 26)
+        line(32, 26, 44, 37)
     }
 }
 
 @Composable
-fun Link(title: String, desc: String = "", illustration: Boolean = false, action: () -> Unit) {
+fun Link(title: String, desc: String = "", action: () -> Unit) {
     Row(
         Modifier.fillMaxWidth()
             .clickable(onClick = action)
@@ -172,7 +153,6 @@ fun Link(title: String, desc: String = "", illustration: Boolean = false, action
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (illustration) Illustration(title)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontSize = 18.sp)
             if (desc.isNotBlank()) Hint(desc)
@@ -199,14 +179,6 @@ fun Choices(labels: List<String>, value: String, select: (String) -> Unit) {
     }
 }
 
-val categories = listOf("Image", "Audio", "Video")
-val descriptions =
-    listOf(
-        "Resize, convert or set a target size",
-        "Encode audio or decode to PCM",
-        "Compress with H.264 or HEVC",
-    )
-
 @Composable
 fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String) -> Unit) {
     val d by vm.state.collectAsStateWithLifecycle()
@@ -214,41 +186,34 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
     val active = jobs.count { it.active }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var settings by rememberSaveable { mutableStateOf(false) }
-    var category by rememberSaveable { mutableStateOf("") }
     var confirm by rememberSaveable { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(OpenMultipleDocuments()) { vm.load(it) }
     val notifications = rememberLauncherForActivityResult(RequestPermission()) {}
     fun pick(t: Tool? = null) {
         vm.requested = t
-        picker.launch(
-            if (t == null || t.mime == "image") arrayOf("*/*")
-            else arrayOf(t.mime + "/*", "application/ogg", "application/octet-stream")
-        )
+        picker.launch(arrayOf("image/*", "application/octet-stream"))
     }
     val o = d.options
     val reviewing = d.sources.isNotEmpty() || d.message.isNotEmpty() || d.busy
-    val root = !settings && !reviewing && category.isEmpty()
+    val root = !settings && !reviewing
     val title =
         when {
             settings -> "Settings"
             o != null -> o.tool.title
             reviewing -> "Selected files"
-            category.isNotBlank() -> category
             tab == 1 -> "Jobs"
-            else -> "Tools"
+            else -> "Photos"
         }
     fun back() {
         when {
             settings -> settings = false
             o != null -> vm.reset(Draft(d.sources))
             reviewing -> vm.reset()
-            category.isNotBlank() -> category = ""
             else -> tab = 0
         }
     }
     BackHandler(!root || tab == 1) { back() }
-    val labels = listOf("Tools", if (active > 0) "Jobs ($active)" else "Jobs")
-    val icons = listOf(Icons.Default.Build, Icons.AutoMirrored.Filled.List)
+    val labels = listOf("Photos", if (active > 0) "Jobs ($active)" else "Jobs")
     if (confirm && o != null)
         AlertDialog(
             onDismissRequest = { confirm = false },
@@ -258,23 +223,14 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                     "Downloads / Media Toolkit\n\n" +
                         if (o.tool == Tool.Repack || o.tool == Tool.Restore)
                             "Preserves the original JPEG bitstream, including any private location metadata."
-                        else if (o.image)
-                            "Only the primary still is exported. HDR, gain maps, other frames, profiles, auxiliary data and tags may be lost. Output uses standard dynamic range. JPEG and PNG keep supported EXIF by default, including location. Other image outputs can omit those tags."
-                        else if (o.copyVideo)
-                            "Copies the first H.264 video track. Removes audio, subtitles, tags and additional tracks."
-                        else if (o.tool == Tool.Decode)
-                            "Decodes the primary audio track to PCM at the original sample rate and channel count. WAV and Wave64 can retain only the tags their containers support. PCM may be larger than the original."
-                        else if (!o.video)
-                            "The primary audio track is saved. Supported descriptive tags are copied and checked. Artwork and format-specific metadata may be lost. AAC and Vorbis are lossy. PCM precision follows your selection. A lossless container cannot recover discarded detail."
                         else
-                            "Re-encoding is lossy. Only the requested primary tracks are saved. Supported container tags are copied and checked. Extra tracks, subtitles and chapters may be removed. Output may be larger."
+                            "Only the primary still is exported. HDR, gain maps, other frames, profiles, auxiliary data and tags may be lost. Output uses standard dynamic range. JPEG and PNG keep supported EXIF by default, including location. Other image outputs can omit those tags."
                 )
             },
             confirmButton = {
                 TextButton({
                     confirm = false
                     vm.export()
-                    category = ""
                     tab = 1
                     if (Build.VERSION.SDK_INT >= 33 && !app.prefs.getBoolean("asked", false)) {
                         app.prefs.edit { putBoolean("asked", true) }
@@ -321,7 +277,7 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                             NavigationBarItem(
                                 tab == i,
                                 { tab = i },
-                                { Icon(icons[i], null) },
+                                { if (i == 0) Illustration(24.dp) else Icon(Icons.AutoMirrored.Filled.List, null) },
                                 label = { Text(l) },
                             )
                         }
@@ -338,9 +294,7 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                                     d.busy -> "Preparing preview…"
                                     needs -> "Preview target size"
                                     d.sources.size > 1 -> "Export ${d.sources.size} files"
-                                    o.image -> "Export image"
-                                    o.video -> "Export video"
-                                    else -> "Export audio"
+                                    else -> "Export image"
                                 },
                                 o.valid() && !d.busy && d.sources.all { o.editIssue(it) == null },
                             ) {
@@ -358,7 +312,7 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                             NavigationRailItem(
                                 tab == i,
                                 { tab = i },
-                                { Icon(icons[i], null) },
+                                { if (i == 0) Illustration(24.dp) else Icon(Icons.AutoMirrored.Filled.List, null) },
                                 label = { Text(l) },
                             )
                         }
@@ -397,13 +351,9 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                                             }) {
                                                 Text("Clear history")
                                             }
-                                            HardwareSettings(app)
                                             Section("Supported formats")
                                             Hint(
                                                 "Still images · JPEG, PNG, JPEG XL, JP2, TIFF and device HEIF. Read WebP and compatible RAW sensor files. HEIC output needs a device encoder. RAW development produces rendered copies."
-                                            )
-                                            Hint(
-                                                "Audio · WAV, Wave64, FLAC, Ogg Vorbis and M4A. Decode to WAV or Wave64 PCM. Video compression uses H.264 or HEVC in MP4 when supported."
                                             )
                                             Section("Privacy")
                                             Hint(
@@ -414,80 +364,42 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                                             LinearProgressIndicator(Modifier.fillMaxWidth())
                                             Text("Reading files…")
                                         }
-                                        reviewing || category.isNotEmpty() -> {
+                                        else -> {
                                             if (d.message.isNotEmpty())
                                                 Text(
                                                     d.message,
                                                     color = MaterialTheme.colorScheme.error,
                                                 )
-                                            if (reviewing) {
-                                                Files(d, vm)
-                                                if (d.sources.isEmpty())
-                                                    Action("Choose files") { pick() }
-                                            }
-                                            val groups =
-                                                d.sources
-                                                    .map { it.mime.substringBefore('/') }
-                                                    .distinct()
-                                            if (groups.size > 1)
-                                                Text(
-                                                    "Mixed selection. Remove files until one media type remains. No files will be skipped."
+                                            if (reviewing) Files(d, vm)
+                                            if (d.sources.isEmpty())
+                                                Action("Choose photos") { pick() }
+                                            if (!reviewing || d.sources.isNotEmpty()) {
+                                                Section(
+                                                    if (reviewing) "Choose an action"
+                                                    else "Image tools"
                                                 )
-                                            else if (!reviewing || groups.isNotEmpty()) {
-                                                Section("Choose an action")
                                                 Tool.entries
-                                                    .filter { it.availableForNewJobs }
-                                                    .filter {
-                                                        (it != Tool.Repack ||
-                                                            d.sources.all { f ->
-                                                                f.mime == "image/jpeg"
-                                                            }) &&
-                                                            (it != Tool.Restore ||
-                                                                d.sources.all { f ->
-                                                                    f.mime == "image/jxl"
-                                                                }) &&
-                                                            it.mime ==
-                                                                (groups.firstOrNull()
-                                                                    ?: category.lowercase())
+                                                    .filter { tool ->
+                                                        d.sources.all(tool::acceptsSource)
                                                     }
                                                     .forEach { tool ->
-                                                        Link(
-                                                            tool.title,
-                                                            when (tool) {
-                                                                Tool.Target ->
-                                                                    "Exact bytes or an upload limit"
-                                                                Tool.Quality ->
-                                                                    "Choose image format and quality"
-                                                                Tool.Audio ->
-                                                                    "AAC, FLAC or Ogg Vorbis"
-                                                                Tool.Decode ->
-                                                                    "Uncompressed WAV or Wave64"
-                                                                Tool.Video -> "MP4 · H.264 or HEVC"
-                                                                else -> ""
-                                                            },
-                                                        ) {
+                                                        Link(tool.title, tool.description) {
                                                             if (reviewing) vm.choose(tool)
                                                             else pick(tool)
                                                         }
                                                     }
                                             }
-                                        }
-                                        else -> {
-                                            Action("Choose files") { pick() }
-                                            Spacer(Modifier.height(8.dp))
-                                            categories.forEachIndexed { i, c ->
-                                                Link(c, descriptions[i], true) { category = c }
-                                            }
-                                            jobs
-                                                .firstOrNull { it.active }
-                                                ?.let {
-                                                    Link(
-                                                        "Continue",
-                                                        it.source.name + " · " + it.status,
-                                                    ) {
-                                                        tab = 1
+                                            if (!reviewing)
+                                                jobs
+                                                    .firstOrNull { it.active }
+                                                    ?.let {
+                                                        Link(
+                                                            "Continue",
+                                                            it.source.name + " · " + it.status,
+                                                        ) {
+                                                            tab = 1
+                                                        }
                                                     }
-                                                }
                                         }
                                     }
                                 }

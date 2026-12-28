@@ -23,6 +23,6 @@ fun Options.imageDimensions(source: Source, width: Int = imageWidth(source)): Di
 }
 
 fun Options.editIssue(s: Source): String? =
-    if (image && tool == Tool.Resize && valid() && imageWidth(s) !in 1..12000)
+    if (tool == Tool.Resize && valid() && imageWidth(s) !in 1..12000)
         "The resulting width must be between 1 and 12,000 pixels."
     else null

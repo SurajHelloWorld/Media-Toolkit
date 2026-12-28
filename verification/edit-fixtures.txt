@@ -1,2 +1,0 @@
-FLAC encode and PCM decode preserved stereo, sample rate, duration and samples
-16-bit image resize, crop and rotation verified

@@ -7,11 +7,9 @@ package dev.local.toolkit
 
 import android.content.*
 import android.graphics.BitmapFactory
-import android.media.MediaPlayer
 import android.net.Uri
 import android.os.*
 import android.widget.Toast
-import android.widget.VideoView
 import androidx.activity.*
 import androidx.activity.compose.*
 import androidx.activity.result.contract.ActivityResultContracts.*
@@ -32,10 +30,8 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import androidx.lifecycle.*
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlin.math.roundToInt
 import kotlinx.coroutines.*
 
@@ -65,231 +61,104 @@ fun Files(d: Draft, vm: Editor) {
 @Composable
 fun Preview(s: Source, c: Candidate?, o: Options) {
     val ctx = LocalContext.current
-    if (s.mime.startsWith("image")) {
-        var zoom by rememberSaveable { mutableStateOf(false) }
-        val original by
-            produceState<android.graphics.Bitmap?>(
-                null,
-                s,
-                o.ev,
-                o.autoWB,
-                o.fastRaw,
-                o.highlights,
-            ) {
-                value = null
+    var zoom by rememberSaveable { mutableStateOf(false) }
+    val original by
+        produceState<android.graphics.Bitmap?>(null, s, o.ev, o.autoWB, o.fastRaw, o.highlights) {
+            value = null
+            value =
+                withContext(Dispatchers.IO) {
+                    runCatching { ctx.decode(s, preview = true, o = o) }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrNull()
+                }
+        }
+    val candidate by
+        produceState<android.graphics.Bitmap?>(null, c, o.ext) {
+            value = null
+            if (c != null)
                 value =
                     withContext(Dispatchers.IO) {
-                        runCatching { ctx.decode(s, preview = true, o = o) }
+                        runCatching {
+                                val file = c.file
+                                when (o.ext) {
+                                    "jxl" -> {
+                                        require(
+                                            file.length() in
+                                                1..minOf(
+                                                        32_000_000,
+                                                        Runtime.getRuntime().maxMemory() / 8,
+                                                    )
+                                        )
+                                        com.awxkee.jxlcoder.JxlCoder.decodeSampled(
+                                            file.readBytes(),
+                                            900,
+                                            900,
+                                        )
+                                    }
+                                    "jp2",
+                                    "tif" ->
+                                        ctx.specialBitmap(
+                                            s.copy(
+                                                uri = Uri.fromFile(file).toString(),
+                                                name = "candidate." + o.ext,
+                                                size = file.length(),
+                                                mime = o.outputMime,
+                                                w = o.imageDimensions(s).width,
+                                                h = o.imageDimensions(s).height,
+                                            ),
+                                            o,
+                                            true,
+                                        )
+                                    else -> {
+                                        val bounds =
+                                            BitmapFactory.Options().apply {
+                                                inJustDecodeBounds = true
+                                            }
+                                        BitmapFactory.decodeFile(file.path, bounds)
+                                        val options =
+                                            BitmapFactory.Options().apply {
+                                                inSampleSize =
+                                                    maxOf(
+                                                        1,
+                                                        maxOf(bounds.outWidth, bounds.outHeight) /
+                                                            900,
+                                                    )
+                                            }
+                                        BitmapFactory.decodeFile(file.path, options)
+                                    }
+                                }
+                            }
                             .onFailure { if (it is CancellationException) throw it }
                             .getOrNull()
                     }
-            }
-        val candidate by
-            produceState<android.graphics.Bitmap?>(null, c, o.ext) {
-                value = null
-                if (c != null)
-                    value =
-                        withContext(Dispatchers.IO) {
-                            runCatching {
-                                    val file = c.file
-                                    when (o.ext) {
-                                        "jxl" -> {
-                                            require(
-                                                file.length() in
-                                                    1..minOf(
-                                                            32_000_000,
-                                                            Runtime.getRuntime().maxMemory() / 8,
-                                                        )
-                                            )
-                                            com.awxkee.jxlcoder.JxlCoder.decodeSampled(
-                                                file.readBytes(),
-                                                900,
-                                                900,
-                                            )
-                                        }
-                                        "jp2",
-                                        "tif" ->
-                                            ctx.specialBitmap(
-                                                s.copy(
-                                                    uri = Uri.fromFile(file).toString(),
-                                                    name = "candidate." + o.ext,
-                                                    size = file.length(),
-                                                    mime = o.outputMime,
-                                                    w = o.imageDimensions(s).width,
-                                                    h = o.imageDimensions(s).height,
-                                                ),
-                                                o,
-                                                true,
-                                            )
-                                        else -> {
-                                            val bounds =
-                                                BitmapFactory.Options().apply {
-                                                    inJustDecodeBounds = true
-                                                }
-                                            BitmapFactory.decodeFile(file.path, bounds)
-                                            val options =
-                                                BitmapFactory.Options().apply {
-                                                    inSampleSize =
-                                                        maxOf(
-                                                            1,
-                                                            maxOf(
-                                                                bounds.outWidth,
-                                                                bounds.outHeight,
-                                                            ) / 900,
-                                                        )
-                                                }
-                                            BitmapFactory.decodeFile(file.path, options)
-                                        }
-                                    }
-                                }
-                                .onFailure { if (it is CancellationException) throw it }
-                                .getOrNull()
-                        }
-            }
-        Row(
-            Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainer)
-                .clickable { zoom = !zoom }
-                .padding(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            listOf("Original" to original, "Candidate" to candidate)
-                .filter { it.second != null }
-                .forEach { (label, image) ->
-                    val img = requireNotNull(image)
-                    Column(
-                        Modifier.weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Image(
-                            img.asImageBitmap(),
-                            label,
-                            Modifier.fillMaxWidth().height(if (zoom) 380.dp else 180.dp),
-                            contentScale =
-                                if (zoom) androidx.compose.ui.layout.ContentScale.Crop
-                                else androidx.compose.ui.layout.ContentScale.Fit,
-                        )
-                        Hint(label)
-                    }
-                }
-            if (original == null && candidate == null)
-                Hint("Image preview unavailable while loading or decoding.")
         }
-    } else if (s.mime.startsWith("video/")) {
-        var playing by remember(s) { mutableStateOf(false) }
-        var view by remember(s) { mutableStateOf<VideoView?>(null) }
-        var opened by remember(s) { mutableStateOf(false) }
-        LifecycleResumeEffect(s, view) {
-            onPauseOrDispose {
-                view?.pause()
-                playing = false
-            }
-        }
-        if (opened) {
-            AndroidView(
-                factory = {
-                    VideoView(ctx).apply {
-                        view = this
-                        setVideoURI(s.uri.toUri())
-                        setOnCompletionListener { playing = false }
-                        setOnErrorListener { _, _, _ ->
-                            playing = false
-                            Toast.makeText(
-                                    ctx,
-                                    "Video preview is unavailable for this codec",
-                                    Toast.LENGTH_SHORT,
-                                )
-                                .show()
-                            true
-                        }
-                        start()
-                    }
-                },
-                onRelease = {
-                    it.stopPlayback()
-                    view = null
-                },
-                modifier = Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(14.dp)),
-            )
-        }
-        OutlinedButton({
-            if (!opened) {
-                opened = true
-                playing = true
-            } else if (playing) {
-                view?.pause()
-                playing = false
-            } else {
-                view?.start()
-                playing = true
-            }
-        }) {
-            Text(if (playing) "Pause source" else "Play source")
-        }
-    } else {
-        AudioPreview(s)
-    }
-}
-
-@Composable
-private fun AudioPreview(s: Source) {
-    val ctx = LocalContext.current
-    var player by remember(s) { mutableStateOf<MediaPlayer?>(null) }
-    var pending by remember(s) { mutableStateOf(false) }
-    var playing by remember(s) { mutableStateOf(false) }
-    var message by remember(s) { mutableStateOf("") }
-
-    fun release() {
-        player?.release()
-        player = null
-        pending = false
-        playing = false
-    }
-    LifecycleResumeEffect(s) { onPauseOrDispose { release() } }
-    OutlinedButton(
-        enabled = !pending,
-        onClick = {
-            val active = player
-            if (active != null) {
-                if (playing) active.pause() else active.start()
-                playing = !playing
-            } else {
-                message = ""
-                pending = true
-                val newPlayer = MediaPlayer()
-                player = newPlayer
-                try {
-                    newPlayer.setOnPreparedListener {
-                        pending = false
-                        playing = true
-                        it.start()
-                    }
-                    newPlayer.setOnCompletionListener { playing = false }
-                    newPlayer.setOnErrorListener { _, _, _ ->
-                        release()
-                        message =
-                            "This device cannot preview this audio format. Offline conversion may still work."
-                        true
-                    }
-                    newPlayer.setDataSource(ctx, s.uri.toUri())
-                    newPlayer.prepareAsync()
-                } catch (_: Exception) {
-                    release()
-                    message = "Audio preview could not open this source."
-                }
-            }
-        },
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .clickable { zoom = !zoom }
+            .padding(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(
-            when {
-                pending -> "Opening audio"
-                playing -> "Pause source"
-                else -> "Play source"
+        listOf("Original" to original, "Candidate" to candidate)
+            .filter { it.second != null }
+            .forEach { (label, image) ->
+                val img = requireNotNull(image)
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Image(
+                        img.asImageBitmap(),
+                        label,
+                        Modifier.fillMaxWidth().height(if (zoom) 380.dp else 180.dp),
+                        contentScale =
+                            if (zoom) androidx.compose.ui.layout.ContentScale.Crop
+                            else androidx.compose.ui.layout.ContentScale.Fit,
+                    )
+                    Hint(label)
+                }
             }
-        )
+        if (original == null && candidate == null)
+            Hint("Image preview unavailable while loading or decoding.")
     }
-    if (message.isNotBlank()) Hint(message)
 }
 
 @Composable
@@ -331,9 +200,6 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
         Files(d, vm)
     }
     val inspector: @Composable () -> Unit = {
-        Choices(listOf("Normal", "Advanced"), if (advanced) "Advanced" else "Normal") {
-            advanced = it == "Advanced"
-        }
         if (o.tool == Tool.Repack || o.tool == Tool.Restore) {
             Text(
                 if (o.tool == Tool.Repack) "JPEG → reversible JPEG XL"
@@ -344,7 +210,10 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                     "Every export is reconstructed and compared byte for byte."
                 else "Requires a JPEG XL containing reconstruction data."
             )
-        } else if (o.image) {
+        } else {
+            Choices(listOf("Normal", "Advanced"), if (advanced) "Advanced" else "Normal") {
+                advanced = it == "Advanced"
+            }
             if (d.sources.any { it.raw }) {
                 Section("RAW development")
                 Choices(listOf("Camera WB", "Auto WB"), if (o.autoWB) "Auto WB" else "Camera WB") {
@@ -421,7 +290,7 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                     Text("Enlarging can soften details.", color = MaterialTheme.colorScheme.error)
                 }
             }
-            if (!o.target) {
+            if (!o.target || o.effectiveCrop != 100 || o.flip || o.rotation != 0) {
                 RotationField(o.rotation) { vm.edit(o.copy(rotation = it)) }
                 CheckLine("Mirror horizontally", o.flip) { vm.edit(o.copy(flip = it)) }
                 if (advanced) {
@@ -437,7 +306,7 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                     val dimensions = o.imageDimensions(s)
                     Hint("First image output · ${dimensions.width} × ${dimensions.height}")
                 }
-                OutlinedButton(
+                if (!o.target) OutlinedButton(
                     onClick = vm::preview,
                     enabled = o.valid() && !d.busy && d.sources.all { o.editIssue(it) == null },
                 ) {
@@ -508,7 +377,9 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
             }
             Hint(
                 if (o.format in listOf("JPEG", "PNG"))
-                    "Keeps supported EXIF tags by default. Orientation and dimensions follow the export."
+                    if (o.stripTags) "Source EXIF will be removed, including location."
+                    else
+                        "Keeps supported EXIF tags by default. Orientation and dimensions follow the export."
                 else
                     "This encoder cannot copy source EXIF. Choose JPEG or PNG to keep supported tags."
             )
@@ -524,197 +395,6 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                 if (o.target && o.exact)
                     TextButton({ vm.edit(o.copy(exact = false)) }) { Text("Use At most") }
             }
-        } else {
-            if (o.tool == Tool.Mute && d.sources.all { it.details.contains("video/avc") }) {
-                CheckLine("Copy video without re-encoding", o.copyVideo) {
-                    vm.edit(o.copy(copyVideo = it))
-                }
-            }
-            if (!o.video) {
-                Section("Output format")
-                Choices(o.audioOutputChoices, o.audioFormat) {
-                    vm.edit(
-                        o.copy(
-                            format = it,
-                            rate = null,
-                            depth = if (it == "FLAC") "24-bit" else "16-bit",
-                        )
-                    )
-                }
-                if (o.audioFormat in listOf("WAV", "Wave64", "FLAC")) {
-                    Section("Sample format")
-                    Choices(
-                        if (o.audioFormat == "FLAC") listOf("16-bit", "24-bit")
-                        else pcm.keys.toList(),
-                        o.depth ?: "16-bit",
-                    ) {
-                        vm.edit(o.copy(depth = it))
-                    }
-                    Hint("Choose precision to match the original. Reducing bit depth loses detail.")
-                    if (o.tool == Tool.Decode)
-                        Hint(
-                            "Decodes to PCM at the source sample rate and channel count. PCM can be larger than the input."
-                        )
-                    if (o.audioFormat == "WAV") Hint("Large exports switch to RF64 automatically.")
-                }
-                if (o.audioFormat == "Ogg Vorbis") {
-                    Text("Vorbis quality · ${o.vorbis}")
-                    ValueSlider(
-                        o.vorbis.toFloat(),
-                        { vm.edit(o.copy(vorbis = it.toInt())) },
-                        valueRange = 0f..10f,
-                        steps = 9,
-                    )
-                }
-                if (o.audioFormat == "Copy audio") Hint("AAC tracks only · no re-encoding")
-                if (advanced) {
-                    if (o.tool != Tool.Decode && o.audioFormat != "Copy audio")
-                        NumberField("Sample rate in Hz · blank keeps source", o.rate.orEmpty()) {
-                            vm.edit(o.copy(rate = it.ifBlank { null }))
-                        }
-                    CheckLine("Remove source tags", o.stripTags) { vm.edit(o.copy(stripTags = it)) }
-                }
-            }
-            if (o.video && !o.copyVideo) {
-                if (advanced) {
-                    Section("MP4 video codec")
-                    Choices(listOf("H.264", "HEVC"), codecLabel(o.outputCodec)) {
-                        vm.edit(o.copy(hevc = it == "HEVC"))
-                    }
-                    if (o.hevc) Hint("HEVC playback requires a compatible player.")
-                    Section("Acceleration")
-                    Choices(strategies, o.acceleration ?: "Automatic") {
-                        vm.edit(o.copy(acceleration = it))
-                    }
-                }
-                VideoPreflight(s, o, advanced)
-                val presets =
-                    linkedMapOf(
-                        "Smallest file" to "1800",
-                        "Balanced" to "4800",
-                        "High quality" to "9000",
-                        "Custom" to o.videoRate,
-                    )
-                var pending by remember { mutableStateOf("") }
-                fun applyPreset(name: String) {
-                    vm.edit(
-                        o.copy(
-                            preset = name,
-                            videoRate = presets.getValue(name),
-                            audioRate = if (name == "Custom") o.audioRate else 128,
-                        )
-                    )
-                }
-                if (pending.isNotBlank())
-                    AlertDialog(
-                        onDismissRequest = { pending = "" },
-                        title = { Text("Replace custom rates?") },
-                        text = {
-                            Text(
-                                "Video ${o.videoRate} → ${presets[pending]} kb/s" +
-                                    if (o.tool == Tool.Video) "\nAudio ${o.audioRate} → 128 kb/s"
-                                    else ""
-                            )
-                        },
-                        confirmButton = {
-                            TextButton({
-                                applyPreset(pending)
-                                pending = ""
-                            }) {
-                                Text("Apply")
-                            }
-                        },
-                        dismissButton = { TextButton({ pending = "" }) { Text("Keep custom") } },
-                    )
-                presets.forEach { (name, rate) ->
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
-                            if (o.preset == "Custom" && name != "Custom") pending = name
-                            else applyPreset(name)
-                        },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(name == o.preset, null)
-                        Spacer(Modifier.width(12.dp))
-                        Text(name, Modifier.weight(1f))
-                        Hint("$rate kb/s")
-                    }
-                }
-                Hint(
-                    when (o.preset) {
-                        "Balanced" -> "Keeps resolution with moderate detail loss."
-                        "High quality" -> "More detail and larger files."
-                        "Smallest file" -> "Lower bitrate can blur motion."
-                        else -> "Choose your own bitrate."
-                    }
-                )
-                if (advanced || o.preset == "Custom")
-                    NumberField("Video kb/s · 100–100000", o.videoRate) {
-                        vm.edit(o.copy(videoRate = it, preset = "Custom"))
-                    }
-            }
-            if (
-                o.tool != Tool.Mute &&
-                    o.audioFormat == "AAC" &&
-                    (!o.video || advanced || o.preset == "Custom")
-            ) {
-                Section("AAC bitrate · kb/s")
-                Choices(listOf("64", "96", "128", "192", "256"), o.audioRate.toString()) {
-                    vm.edit(o.copy(audioRate = it.toInt(), preset = "Custom"))
-                }
-            }
-            val estimate = if (o.copyVideo || o.audioFormat != "AAC") null else o.estimate(s)
-            Section(
-                if (o.video) "MP4 · ${codecLabel(o.outputCodec)} · ${s.w} × ${s.h}"
-                else o.audioFormat
-            )
-            Hint(
-                if (estimate == null || !o.valid()) "Size depends on content."
-                else
-                    "About ${size(estimate)} for first file" +
-                        if (s.size > 0 && estimate >= s.size) " · May increase size" else ""
-            )
-            Hint(
-                "Only the selected primary tracks are exported. Other tracks and tags may be removed."
-            )
-        }
-        if (
-            advanced &&
-                !o.copyVideo &&
-                (o.video ||
-                    (o.image &&
-                        o.tool != Tool.Repack &&
-                        o.tool != Tool.Restore &&
-                        !o.resizePercent &&
-                        o.rotation == 0 &&
-                        !o.flip &&
-                        o.effectiveCrop == 100 &&
-                        o.format in listOf("JPEG", "PNG")))
-        ) {
-            Section("FFmpeg equivalent · approximate")
-            val command =
-                when {
-                    o.image ->
-                        "ffmpeg -i input " +
-                            (if (o.tool == Tool.Resize) "-vf scale=${o.width}:-1 " else "") +
-                            "-frames:v 1 output.${o.ext}"
-                    else ->
-                        "ffmpeg -i input " +
-                            (if (o.video)
-                                "-c:v ${if(o.hevc)"libx265" else "libx264"} -b:v ${o.videoRate}k "
-                            else "-vn ") +
-                            (if (o.tool == Tool.Mute) "-an "
-                            else "-c:a aac -b:a ${o.audioRate}k ") +
-                            "output.${o.ext}"
-                }
-            Text(
-                command,
-                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                fontSize = 14.sp,
-            )
-            Hint(
-                "Android encoders run locally. Quality settings and byte searches have no direct command equivalent."
-            )
         }
         d.sources
             .firstNotNullOfOrNull { source -> o.editIssue(source)?.let { "${source.name} · $it" } }
@@ -776,7 +456,7 @@ fun History(app: Toolkit, jobs: List<Entry>, reuse: (Entry) -> Unit) {
         if (jobs.isEmpty())
             item {
                 Text("No exports yet", style = MaterialTheme.typography.titleLarge)
-                Hint("Choose files in Tools to start an export.")
+                Hint("Choose photos to start an export.")
             }
         listOf(true, false).forEach { active ->
             val group = jobs.filter { it.active == active }
@@ -786,7 +466,7 @@ fun History(app: Toolkit, jobs: List<Entry>, reuse: (Entry) -> Unit) {
                     Modifier.padding(vertical = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Illustration(e.options.tool.mime.replaceFirstChar { it.uppercase() })
+                    Illustration()
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text(e.source.name, style = MaterialTheme.typography.titleMedium)
                         Hint(e.options.tool.title)

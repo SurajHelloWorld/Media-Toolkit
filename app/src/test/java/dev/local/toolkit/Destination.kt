@@ -8,14 +8,14 @@ import android.provider.MediaStore
 import java.io.File
 
 // Exercise the publication code without writing a real user's Downloads collection.
-class Destination(private val file: File) : ContentProvider() {
+class Destination(private val file: File, private val type: String = "image/jpeg") : ContentProvider() {
     var published = false
     var removed = false
     var corrupt = false
 
     override fun onCreate() = true
 
-    override fun getType(uri: Uri) = "image/jpeg"
+    override fun getType(uri: Uri) = type
 
     override fun query(
         uri: Uri,

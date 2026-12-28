@@ -1,15 +1,12 @@
-# Media Toolkit release scope
+# Android photo tools
 
-The current phase focuses on offline audio codecs, video compression and the existing image toolkit.
+Choose one or more local still images or start with a tool. The picker also accepts generic binary MIME types because some providers use them for RAW and JPEG XL. The app checks the file before offering edits.
 
-| Area | Current scope |
-|---|---|
-| Audio encode | AAC, FLAC and Ogg Vorbis. Select codec-specific bitrate, quality or bit depth. The source sample rate is retained unless the user requests a different encoder sample rate. |
-| Audio decode | Decode the primary audio track to PCM WAV or Wave64. Select the sample format. The source sample rate and channel count are checked on export. WAV uses RF64 automatically for large outputs. |
-| Video compression | H.264 and HEVC MP4 on supported devices, with bitrate presets, format verification, decoder diagnostics and hardware/software routing. |
-| Images | Conversion, target byte size, crop, rotation, mirror, percentage resize and encoded previews. The JPEG XL, HEIF, RAW, 16-bit and JPEG 2000 paths retain their existing format and device limitations. |
-| Shared workflow | Offline batch jobs, source preservation, cancellation, retry, history and verified exports. |
+- Resize by width or percentage, center crop, rotate and mirror.
+- Convert and compress photos, preview edits and find an exact or maximum file size.
+- Recompress JPEG into reversible JPEG XL and restore the original bytes.
+- Develop compatible camera RAW files with white balance, exposure and highlight controls.
+- Preserve supported EXIF on JPEG and PNG by default and offer a location removal option.
+- Verify exported copies, support batches, retry interrupted jobs and share completed images.
 
-Audio trim, gain, channel remix and tag editing are outside this release. Video trim, resize, rotation, frame-rate edits, frame export, extraction and muting are outside the new-job workflow. Previously saved extraction and mute jobs from Alpha 0.3 retain their original operation.
-
-See [decoder diagnostics](DECODERS.md) for the hardware checks and [the build guide](README.md) for validation. Physical device codec and provider qualification remains pending.
+See [the build guide](README.md) for format limitations and the remaining device checks.

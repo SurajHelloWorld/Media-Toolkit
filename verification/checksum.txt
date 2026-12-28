@@ -1,1 +1,1 @@
-4ff870c4ca4dc9e5b995d7bfa1506c3f5a2fefb34451bd128cc1bd0d8c134139  Media-Toolkit-0.5-alpha.apk
+cdc05957e2b36fe723eff137eb503588ece17343189d891d3db98f3dbcf02634  Media-Toolkit-0.6-alpha.apk

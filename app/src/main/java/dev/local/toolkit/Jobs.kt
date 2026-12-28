@@ -11,7 +11,6 @@ import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.sync.withLock
 
 data class Entry(
     val source: Source,
@@ -25,6 +24,19 @@ data class Entry(
     val prepared: String? = null,
 )
 
+// Older versions stored other job types. Ignore retired tools before decoding the enum.
+internal fun imageHistory(json: String): List<Entry> {
+    val gson = Gson()
+    return com.google.gson.JsonParser.parseString(json).asJsonArray.mapNotNull { row ->
+        runCatching {
+                val name = row.asJsonObject.getAsJsonObject("options").get("tool").asString
+                val tool = Tool.valueOf(name)
+                gson.fromJson(row, Entry::class.java).takeIf { tool.acceptsSource(it.source) }
+            }
+            .getOrNull()
+    }
+}
+
 class Toolkit : Application() {
     val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
     val entries = MutableStateFlow<List<Entry>>(emptyList())
@@ -37,7 +49,7 @@ class Toolkit : Application() {
         cacheDir.listFiles()?.filter { it.name.startsWith("media-") }?.forEach { it.delete() }
         entries.value =
             runCatching {
-                    gson.fromJson(prefs.getString("history", "[]"), Array<Entry>::class.java).map {
+                    imageHistory(prefs.getString("history", "[]") ?: "[]").map {
                         if (it.active)
                             it.copy(
                                 active = false,
@@ -186,17 +198,7 @@ class ExportService : Service() {
             e.options.editIssue(e.source)?.let { error(it) }
             stage("Preparing")
             val info =
-                when {
-                    e.prepared != null -> e.info
-                    e.options.image -> encode(e.source, e.options, out, ::stage).info
-                    !e.options.video -> nativeAudio(e.source, e.options, out, ::stage)
-                    e.options.copyVideo -> copySilent(e.source, out, ::stage)
-                    else -> {
-                        val videoInfo =
-                            videoSlot.withLock { runVideo(e.source, e.options, out, ::stage) }
-                        "$videoInfo\n${preserveVideoTags(e.source, out, ::stage)}"
-                    }
-                }
+                if (e.prepared != null) e.info else encode(e.source, e.options, out, ::stage).info
             ensureActiveForExport()
             stage("Verifying and saving")
             currentCoroutineContext().ensureActive()
@@ -272,7 +274,18 @@ class Editor(private val app: Toolkit) : ViewModel() {
             viewModelScope.launch {
                 val results =
                     withContext(Dispatchers.IO) {
-                        uris.distinct().map { uri -> runCatching { app.readSource(uri) } }
+                        uris.distinct().map { uri ->
+                            runCatching {
+                                val source = app.readSource(uri)
+                                runCatching {
+                                    app.contentResolver.takePersistableUriPermission(
+                                        uri,
+                                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                                    )
+                                }
+                                source
+                            }
+                        }
                     }
                 val files = results.mapNotNull { it.getOrNull() }
                 val errors =
@@ -280,16 +293,16 @@ class Editor(private val app: Toolkit) : ViewModel() {
                         r.exceptionOrNull()?.let { "File ${i+1} · ${it.message?:"Cannot read"}" }
                     }
                 state.value = Draft(files, message = errors.joinToString("\n"))
-                if (
-                    tool != null &&
-                        errors.isEmpty() &&
-                        files.all {
-                            it.mime.startsWith(tool.mime + "/") &&
-                                (tool != Tool.Repack || it.mime == "image/jpeg") &&
-                                (tool != Tool.Restore || it.mime == "image/jxl")
-                        }
-                )
+                if (tool != null && errors.isEmpty() && files.all { tool.acceptsSource(it) })
                     choose(tool)
+                else if (tool != null && errors.isEmpty())
+                    state.value =
+                        Draft(
+                            files,
+                            message =
+                                if (tool == Tool.Repack) "Recompression requires JPEG files."
+                                else "Restoration requires JPEG XL files.",
+                        )
             }
     }
 
@@ -302,14 +315,10 @@ class Editor(private val app: Toolkit) : ViewModel() {
                     tool,
                     if (tool == Tool.Repack) "JPEG XL"
                     else if (tool == Tool.Restore) "JPEG"
-                    else if (tool == Tool.Decode) "WAV"
-                    else if (tool == Tool.Audio) "AAC"
                     else if (list.all { it.special } && tool != Tool.Target) "PNG 16"
                     else if (list.any { it.alpha } || list.first().mime == "image/png") "PNG"
                     else "JPEG",
                     list.first().w.toString(),
-                    acceleration = app.prefs.getString("accel", "Automatic"),
-                    copyVideo = tool == Tool.Mute && list.all { it.details.contains("video/avc") },
                 ),
             )
         )

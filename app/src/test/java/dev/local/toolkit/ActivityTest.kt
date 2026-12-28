@@ -29,6 +29,33 @@ class ActivityTest {
     }
 
     @Test
+    fun importValidatesGenericFilesAndRejectsOtherMedia() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        val file = File(ctx.cacheDir, "photo.bin")
+        file.outputStream().use {
+            Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
+                .compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        val contents = file.readBytes()
+        for ((index, type) in listOf("audio/flac", "video/mp4", "application/octet-stream").withIndex()) {
+            val name = "photo$index"
+            val provider = Destination(file, type)
+            provider.attachInfo(ctx, android.content.pm.ProviderInfo().apply { authority = name })
+            org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(name, provider)
+            val uri = android.net.Uri.parse("content://$name/1")
+            if (index == 2) {
+                val photo = ctx.readSource(uri)
+                Assert.assertEquals("image/png", photo.mime)
+                Assert.assertEquals(64, photo.w)
+                Assert.assertEquals(32, photo.h)
+            } else {
+                Assert.assertEquals("Choose a still image.", runCatching { ctx.readSource(uri) }.exceptionOrNull()?.message)
+            }
+        }
+        Assert.assertArrayEquals(contents, file.readBytes())
+    }
+
+    @Test
     fun encodeFixtures() {
         val ctx = RuntimeEnvironment.getApplication()
         val b = Bitmap.createBitmap(800, 450, Bitmap.Config.ARGB_8888)
@@ -71,6 +98,11 @@ class ActivityTest {
             Assert.assertTrue(provider.removed)
             ctx.encode(s, Options(Tool.Target, exact = false), out) {}
             Assert.assertArrayEquals(source.readBytes(), out.readBytes())
+            val edited = Options(Tool.Target, exact = false, cropPercent = 50, rotation = 90, flip = true)
+            ctx.encode(s, edited, out) {}
+            val cropped = BitmapFactory.decodeFile(out.path)
+            Assert.assertEquals(225, cropped.width)
+            Assert.assertEquals(400, cropped.height)
             ctx.encode(s, Options(Tool.Resize, width = "400"), out) {}
             Assert.assertEquals(225, BitmapFactory.decodeFile(out.path).height)
         }
