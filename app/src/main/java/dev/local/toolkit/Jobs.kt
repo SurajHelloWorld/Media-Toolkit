@@ -1,0 +1,336 @@
+package dev.local.toolkit
+
+import android.app.*
+import android.content.*
+import android.content.pm.ServiceInfo
+import android.net.Uri
+import android.os.*
+import androidx.lifecycle.*
+import com.google.gson.Gson
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+
+data class Entry(
+    val source: Source,
+    val options: Options,
+    val id: String = UUID.randomUUID().toString(),
+    val status: String = "Queued",
+    val active: Boolean = true,
+    val uri: String = "",
+    val length: Long = 0,
+    val info: String = "",
+    val prepared: String? = null,
+)
+
+class Toolkit : Application() {
+    val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
+    val entries = MutableStateFlow<List<Entry>>(emptyList())
+    private val gson = Gson()
+    var running: Job? = null
+    var runningId = ""
+
+    override fun onCreate() {
+        super.onCreate()
+        cacheDir.listFiles()?.filter { it.name.startsWith("media-") }?.forEach { it.delete() }
+        entries.value =
+            runCatching {
+                    gson.fromJson(prefs.getString("history", "[]"), Array<Entry>::class.java).map {
+                        if (it.active)
+                            it.copy(
+                                active = false,
+                                status = "Interrupted · restart required",
+                                prepared = null,
+                            )
+                        else it
+                    }
+                }
+                .getOrDefault(emptyList())
+    }
+
+    @Synchronized
+    fun save(change: (List<Entry>) -> List<Entry>) {
+        entries.value = change(entries.value)
+        prefs.edit().putString("history", gson.toJson(entries.value)).apply()
+    }
+
+    fun enqueue(items: List<Entry>) {
+        save { old -> old.filter { it.active } + items + old.filterNot { it.active }.take(100) }
+        try {
+            startForegroundService(Intent(this, ExportService::class.java))
+        } catch (e: Exception) {
+            save { list ->
+                list.map {
+                    if (it in items)
+                        it.copy(
+                            active = false,
+                            status = "Can't start service. Retry with app open.",
+                        )
+                    else it
+                }
+            }
+        }
+    }
+
+    fun cancel(item: Entry) {
+        if (item.id == runningId && item.status != "Verifying and saving") running?.cancel()
+        else if (item.id == runningId) return
+        else {
+            item.prepared?.let { File(it).delete() }
+            save { list ->
+                list.map {
+                    if (it.id == item.id && it.active) it.copy(active = false, status = "Canceled")
+                    else it
+                }
+            }
+        }
+    }
+}
+
+class ExportService : Service() {
+    private val app
+        get() = application as Toolkit
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var worker: Job? = null
+
+    override fun onBind(intent: Intent?) = null
+
+    override fun onCreate() {
+        super.onCreate()
+        getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(
+                NotificationChannel("exports", "Exports", NotificationManager.IMPORTANCE_LOW)
+            )
+    }
+
+    private fun notification(text: String): Notification {
+        val open =
+            PendingIntent.getActivity(
+                this,
+                0,
+                Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+        val cancel =
+            PendingIntent.getService(
+                this,
+                0,
+                Intent(this, ExportService::class.java).setAction("cancel"),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+        return Notification.Builder(this, "exports")
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("Media Toolkit")
+            .setContentText(text)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Cancel current", cancel).build())
+            .build()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "cancel") {
+            app.entries.value.firstOrNull { it.id == app.runningId }?.let { app.cancel(it) }
+            if (worker == null) stopSelf()
+            return START_NOT_STICKY
+        }
+        startForeground(
+            22,
+            notification("Preparing exports"),
+            if (Build.VERSION.SDK_INT >= 35) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
+            else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+        )
+        if (worker?.isActive != true)
+            worker =
+                scope.launch {
+                    while (isActive) {
+                        val entry = app.entries.value.firstOrNull { it.active } ?: break
+                        app.runningId = entry.id
+                        val task = launch(Dispatchers.IO) { process(entry) }
+                        app.running = task
+                        task.join()
+                        app.runningId = ""
+                        app.running = null
+                        app.save { list ->
+                            list.map {
+                                if (it.id == entry.id && it.active)
+                                    it.copy(active = false, status = "Canceled")
+                                else it
+                            }
+                        }
+                    }
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+        return START_NOT_STICKY
+    }
+
+    private suspend fun process(e: Entry) {
+        val out = File(e.prepared ?: File(cacheDir, "media-" + e.id + "." + e.options.ext).path)
+        fun update(result: Entry) {
+            app.save { list -> list.map { if (it.id == e.id) result else it } }
+        }
+        var last = ""
+        fun stage(text: String) {
+            if (text == last) return
+            last = text
+            app.entries.update { list ->
+                list.map { if (it.id == e.id) e.copy(status = text) else it }
+            }
+            getSystemService(NotificationManager::class.java).notify(22, notification(text))
+        }
+        try {
+            stage("Preparing")
+            val info =
+                when {
+                    e.prepared != null -> e.info
+                    e.options.image -> encode(e.source, e.options, out, ::stage).info
+                    else -> {
+                        transcode(e.source, e.options, out, ::stage)
+                        if (e.options.video) "MP4 · H.264" else "M4A · AAC"
+                    }
+                }
+            ensureActiveForExport()
+            stage("Verifying and saving")
+            currentCoroutineContext().ensureActive()
+            val dest = publish(e.source, e.options, out)
+            update(
+                e.copy(
+                    active = false,
+                    status = "Complete",
+                    length = out.length(),
+                    uri = dest.toString(),
+                    info = info,
+                    prepared = null,
+                )
+            )
+        } catch (t: CancellationException) {
+            update(e.copy(active = false, status = "Canceled"))
+        } catch (t: Exception) {
+            val reason =
+                when (t) {
+                    is SecurityException -> "Choose the source again to restore access."
+                    is java.io.IOException -> "Check storage space and file access."
+                    else -> t.message?.take(160) ?: "Check the source and retry."
+                }
+            update(e.copy(active = false, status = "Failed · $reason", prepared = null))
+        } finally {
+            out.delete()
+        }
+    }
+
+    private suspend fun ensureActiveForExport() = currentCoroutineContext().ensureActive()
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        app.running?.cancel()
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        app.save { list ->
+            list.map {
+                if (it.active) it.copy(active = false, status = "Interrupted · restart required")
+                else it
+            }
+        }
+        super.onDestroy()
+    }
+}
+
+data class Draft(
+    val sources: List<Source> = emptyList(),
+    val options: Options? = null,
+    val message: String = "",
+    val busy: Boolean = false,
+    val candidate: Candidate? = null,
+)
+
+class Editor(private val app: Toolkit) : ViewModel() {
+    val state = MutableStateFlow(Draft())
+    var requested: Tool? = null
+    private var work: Job? = null
+
+    fun reset(d: Draft = Draft()) {
+        work?.cancel()
+        state.value.candidate?.file?.delete()
+        state.value = d
+    }
+
+    fun load(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        reset(Draft(busy = true))
+        val tool = requested
+        work =
+            viewModelScope.launch {
+                val results =
+                    withContext(Dispatchers.IO) {
+                        uris.distinct().map { uri -> runCatching { app.readSource(uri) } }
+                    }
+                val files = results.mapNotNull { it.getOrNull() }
+                val errors =
+                    results.mapIndexedNotNull { i, r ->
+                        r.exceptionOrNull()?.let { "File ${i+1} · ${it.message?:"Cannot read"}" }
+                    }
+                state.value = Draft(files, message = errors.joinToString("\n"))
+                if (
+                    tool != null &&
+                        errors.isEmpty() &&
+                        files.all { it.mime.startsWith(tool.mime + "/") }
+                )
+                    choose(tool)
+            }
+    }
+
+    fun choose(tool: Tool) {
+        val list = state.value.sources
+        reset(
+            Draft(
+                list,
+                Options(
+                    tool,
+                    if (list.any { it.alpha } || list.first().mime == "image/png") "PNG"
+                    else "JPEG",
+                    list.first().w.toString(),
+                ),
+            )
+        )
+    }
+
+    fun edit(o: Options) = reset(Draft(state.value.sources, o))
+
+    fun preview() {
+        val d = state.value
+        reset(d.copy(busy = true, candidate = null, message = ""))
+        work =
+            viewModelScope.launch {
+                val file = File(app.cacheDir, "media-" + UUID.randomUUID())
+                try {
+                    val candidate =
+                        withContext(Dispatchers.IO) {
+                            app.encode(d.sources.first(), d.options!!, file) {}
+                        }
+                    state.value = d.copy(candidate = candidate, message = "")
+                } catch (t: CancellationException) {
+                    file.delete()
+                    throw t
+                } catch (t: Exception) {
+                    file.delete()
+                    state.value = d.copy(candidate = null, message = t.message ?: "Preview failed")
+                }
+            }
+    }
+
+    fun export() {
+        val d = state.value
+        app.enqueue(
+            d.sources.mapIndexed { i, s ->
+                val c = d.candidate.takeIf { i == 0 }
+                Entry(s, d.options!!, prepared = c?.file?.path, info = c?.info ?: "")
+            }
+        )
+        state.value = Draft()
+    }
+}
