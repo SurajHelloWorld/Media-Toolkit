@@ -191,7 +191,11 @@ class ExportService : Service() {
                     e.options.image -> encode(e.source, e.options, out, ::stage).info
                     !e.options.video -> nativeAudio(e.source, e.options, out, ::stage)
                     e.options.copyVideo -> copySilent(e.source, out, ::stage)
-                    else -> videoSlot.withLock { runVideo(e.source, e.options, out, ::stage) }
+                    else -> {
+                        val videoInfo =
+                            videoSlot.withLock { runVideo(e.source, e.options, out, ::stage) }
+                        "$videoInfo\n${preserveVideoTags(e.source, out, ::stage)}"
+                    }
                 }
             ensureActiveForExport()
             stage("Verifying and saving")
@@ -311,7 +315,9 @@ class Editor(private val app: Toolkit) : ViewModel() {
         )
     }
 
-    fun edit(o: Options) = reset(Draft(state.value.sources, o))
+    fun edit(o: Options) {
+        if (o != state.value.options) reset(Draft(state.value.sources, o))
+    }
 
     fun preview() {
         val d = state.value

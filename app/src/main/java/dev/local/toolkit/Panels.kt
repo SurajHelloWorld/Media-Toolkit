@@ -7,9 +7,9 @@ package dev.local.toolkit
 
 import android.content.*
 import android.graphics.BitmapFactory
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.*
-import android.widget.MediaController
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.activity.*
@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import androidx.lifecycle.*
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlin.math.roundToInt
 import kotlinx.coroutines.*
 
@@ -66,51 +67,84 @@ fun Preview(s: Source, c: Candidate?, o: Options) {
     val ctx = LocalContext.current
     if (s.mime.startsWith("image")) {
         var zoom by rememberSaveable { mutableStateOf(false) }
-        val images by
-            produceState<Pair<android.graphics.Bitmap?, android.graphics.Bitmap?>?>(
+        val original by
+            produceState<android.graphics.Bitmap?>(
                 null,
                 s,
-                c,
                 o.ev,
                 o.autoWB,
                 o.fastRaw,
                 o.highlights,
             ) {
+                value = null
                 value =
                     withContext(Dispatchers.IO) {
-                        runCatching {
-                                ctx.decode(s, preview = true, o = o) to
-                                    c?.let {
-                                        val options =
-                                            BitmapFactory.Options().apply {
-                                                inSampleSize = maxOf(1, maxOf(s.w, s.h) / 900)
-                                            }
-                                        when (o.ext) {
-                                            "jxl" ->
-                                                com.awxkee.jxlcoder.JxlCoder.decodeSampled(
-                                                    it.file.readBytes(),
-                                                    900,
-                                                    900,
-                                                )
-                                            "jp2",
-                                            "tif" ->
-                                                ctx.specialBitmap(
-                                                    s.copy(
-                                                        uri =
-                                                            android.net.Uri.fromFile(it.file)
-                                                                .toString(),
-                                                        name = "candidate." + o.ext,
-                                                        mime = o.outputMime,
-                                                    ),
-                                                    o,
-                                                    true,
-                                                )
-                                            else -> BitmapFactory.decodeFile(it.file.path, options)
-                                        }
-                                    }
-                            }
+                        runCatching { ctx.decode(s, preview = true, o = o) }
+                            .onFailure { if (it is CancellationException) throw it }
                             .getOrNull()
                     }
+            }
+        val candidate by
+            produceState<android.graphics.Bitmap?>(null, c, o.ext) {
+                value = null
+                if (c != null)
+                    value =
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                    val file = c.file
+                                    when (o.ext) {
+                                        "jxl" -> {
+                                            require(
+                                                file.length() in
+                                                    1..minOf(
+                                                            32_000_000,
+                                                            Runtime.getRuntime().maxMemory() / 8,
+                                                        )
+                                            )
+                                            com.awxkee.jxlcoder.JxlCoder.decodeSampled(
+                                                file.readBytes(),
+                                                900,
+                                                900,
+                                            )
+                                        }
+                                        "jp2",
+                                        "tif" ->
+                                            ctx.specialBitmap(
+                                                s.copy(
+                                                    uri = Uri.fromFile(file).toString(),
+                                                    name = "candidate." + o.ext,
+                                                    size = file.length(),
+                                                    mime = o.outputMime,
+                                                    w = o.imageDimensions(s).width,
+                                                    h = o.imageDimensions(s).height,
+                                                ),
+                                                o,
+                                                true,
+                                            )
+                                        else -> {
+                                            val bounds =
+                                                BitmapFactory.Options().apply {
+                                                    inJustDecodeBounds = true
+                                                }
+                                            BitmapFactory.decodeFile(file.path, bounds)
+                                            val options =
+                                                BitmapFactory.Options().apply {
+                                                    inSampleSize =
+                                                        maxOf(
+                                                            1,
+                                                            maxOf(
+                                                                bounds.outWidth,
+                                                                bounds.outHeight,
+                                                            ) / 900,
+                                                        )
+                                                }
+                                            BitmapFactory.decodeFile(file.path, options)
+                                        }
+                                    }
+                                }
+                                .onFailure { if (it is CancellationException) throw it }
+                                .getOrNull()
+                        }
             }
         Row(
             Modifier.fillMaxWidth()
@@ -120,59 +154,142 @@ fun Preview(s: Source, c: Candidate?, o: Options) {
                 .padding(6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            listOfNotNull(images?.first, images?.second).forEachIndexed { i, img ->
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Image(
-                        img.asImageBitmap(),
-                        if (i == 0) "Original" else "Candidate",
-                        Modifier.fillMaxWidth().height(if (zoom) 380.dp else 180.dp),
-                        contentScale =
-                            if (zoom) androidx.compose.ui.layout.ContentScale.Crop
-                            else androidx.compose.ui.layout.ContentScale.Fit,
-                    )
-                    Hint(if (i == 0) "Original" else "Candidate")
-                }
-            }
-            if (images == null) Hint("Source preview")
-        }
-    } else {
-        val video = s.mime.startsWith("video")
-        var playing by remember { mutableStateOf(false) }
-        val view =
-            remember(s) {
-                VideoView(ctx).apply {
-                    setVideoURI(s.uri.toUri())
-                    setMediaController(MediaController(ctx).also { it.setAnchorView(this) })
-                    setOnPreparedListener { it.seekTo(1) }
-                    setOnCompletionListener { playing = false }
-                    setOnErrorListener { _, _, _ ->
-                        playing = false
-                        Toast.makeText(ctx, "Preview unavailable", Toast.LENGTH_SHORT).show()
-                        true
+            listOf("Original" to original, "Candidate" to candidate)
+                .filter { it.second != null }
+                .forEach { (label, image) ->
+                    val img = requireNotNull(image)
+                    Column(
+                        Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Image(
+                            img.asImageBitmap(),
+                            label,
+                            Modifier.fillMaxWidth().height(if (zoom) 380.dp else 180.dp),
+                            contentScale =
+                                if (zoom) androidx.compose.ui.layout.ContentScale.Crop
+                                else androidx.compose.ui.layout.ContentScale.Fit,
+                        )
+                        Hint(label)
                     }
                 }
+            if (original == null && candidate == null)
+                Hint("Image preview unavailable while loading or decoding.")
+        }
+    } else if (s.mime.startsWith("video/")) {
+        var playing by remember(s) { mutableStateOf(false) }
+        var view by remember(s) { mutableStateOf<VideoView?>(null) }
+        var opened by remember(s) { mutableStateOf(false) }
+        LifecycleResumeEffect(s, view) {
+            onPauseOrDispose {
+                view?.pause()
+                playing = false
             }
-        DisposableEffect(view) { onDispose { view.stopPlayback() } }
-        AndroidView(
-            factory = { view },
-            modifier =
-                Modifier.fillMaxWidth()
-                    .height(if (video) 210.dp else 1.dp)
-                    .clip(RoundedCornerShape(14.dp)),
-        )
+        }
+        if (opened) {
+            AndroidView(
+                factory = {
+                    VideoView(ctx).apply {
+                        view = this
+                        setVideoURI(s.uri.toUri())
+                        setOnCompletionListener { playing = false }
+                        setOnErrorListener { _, _, _ ->
+                            playing = false
+                            Toast.makeText(
+                                    ctx,
+                                    "Video preview is unavailable for this codec",
+                                    Toast.LENGTH_SHORT,
+                                )
+                                .show()
+                            true
+                        }
+                        start()
+                    }
+                },
+                onRelease = {
+                    it.stopPlayback()
+                    view = null
+                },
+                modifier = Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(14.dp)),
+            )
+        }
         OutlinedButton({
-            if (view.isPlaying) {
-                view.pause()
+            if (!opened) {
+                opened = true
+                playing = true
+            } else if (playing) {
+                view?.pause()
                 playing = false
             } else {
-                view.start()
+                view?.start()
                 playing = true
             }
         }) {
-            Icon(if (playing) Icons.Default.Close else Icons.Default.PlayArrow, null)
             Text(if (playing) "Pause source" else "Play source")
         }
+    } else {
+        AudioPreview(s)
     }
+}
+
+@Composable
+private fun AudioPreview(s: Source) {
+    val ctx = LocalContext.current
+    var player by remember(s) { mutableStateOf<MediaPlayer?>(null) }
+    var pending by remember(s) { mutableStateOf(false) }
+    var playing by remember(s) { mutableStateOf(false) }
+    var message by remember(s) { mutableStateOf("") }
+
+    fun release() {
+        player?.release()
+        player = null
+        pending = false
+        playing = false
+    }
+    LifecycleResumeEffect(s) { onPauseOrDispose { release() } }
+    OutlinedButton(
+        enabled = !pending,
+        onClick = {
+            val active = player
+            if (active != null) {
+                if (playing) active.pause() else active.start()
+                playing = !playing
+            } else {
+                message = ""
+                pending = true
+                val newPlayer = MediaPlayer()
+                player = newPlayer
+                try {
+                    newPlayer.setOnPreparedListener {
+                        pending = false
+                        playing = true
+                        it.start()
+                    }
+                    newPlayer.setOnCompletionListener { playing = false }
+                    newPlayer.setOnErrorListener { _, _, _ ->
+                        release()
+                        message =
+                            "This device cannot preview this audio format. Offline conversion may still work."
+                        true
+                    }
+                    newPlayer.setDataSource(ctx, s.uri.toUri())
+                    newPlayer.prepareAsync()
+                } catch (_: Exception) {
+                    release()
+                    message = "Audio preview could not open this source."
+                }
+            }
+        },
+    ) {
+        Text(
+            when {
+                pending -> "Opening audio"
+                playing -> "Pause source"
+                else -> "Play source"
+            }
+        )
+    }
+    if (message.isNotBlank()) Hint(message)
 }
 
 @Composable
@@ -384,7 +501,17 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                     valueRange = 1f..100f,
                 )
             }
-            Hint("Re-encoding removes metadata. JPEG is lossy. PNG preserves transparency.")
+            if (o.format in listOf("JPEG", "PNG") && advanced) {
+                CheckLine("Remove source EXIF, including location", o.stripTags) {
+                    vm.edit(o.copy(stripTags = it))
+                }
+            }
+            Hint(
+                if (o.format in listOf("JPEG", "PNG"))
+                    "Keeps supported EXIF tags by default. Orientation and dimensions follow the export."
+                else
+                    "This encoder cannot copy source EXIF. Choose JPEG or PNG to keep supported tags."
+            )
             if (d.sources.size > 1 && o.target)
                 Hint("Preview shows the first file. Each remaining file is checked independently.")
             if (d.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -445,7 +572,7 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                         NumberField("Sample rate in Hz · blank keeps source", o.rate.orEmpty()) {
                             vm.edit(o.copy(rate = it.ifBlank { null }))
                         }
-                    CheckLine("Remove global tags", o.stripTags) { vm.edit(o.copy(stripTags = it)) }
+                    CheckLine("Remove source tags", o.stripTags) { vm.edit(o.copy(stripTags = it)) }
                 }
             }
             if (o.video && !o.copyVideo) {

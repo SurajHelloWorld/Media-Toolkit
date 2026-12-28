@@ -184,7 +184,10 @@ fun Link(title: String, desc: String = "", illustration: Boolean = false, action
 
 @Composable
 fun Choices(labels: List<String>, value: String, select: (String) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         labels.forEach { label ->
             FilterChip(
                 value == label,
@@ -256,15 +259,15 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                         if (o.tool == Tool.Repack || o.tool == Tool.Restore)
                             "Preserves the original JPEG bitstream, including any private location metadata."
                         else if (o.image)
-                            "Only the primary still is exported. HDR, gain maps, other frames, profiles, auxiliary data and tags may be lost. Output uses standard dynamic range. Re-encoded images use sRGB and lose original metadata. JPEG is lossy. PNG to JPEG changes the format. Existing files stay untouched."
+                            "Only the primary still is exported. HDR, gain maps, other frames, profiles, auxiliary data and tags may be lost. Output uses standard dynamic range. JPEG and PNG keep supported EXIF by default, including location. Other image outputs can omit those tags."
                         else if (o.copyVideo)
                             "Copies the first H.264 video track. Removes audio, subtitles, tags and additional tracks."
                         else if (o.tool == Tool.Decode)
-                            "Decodes the primary audio track to PCM. Sample rate and channels stay the same. PCM may be larger than the original."
+                            "Decodes the primary audio track to PCM at the original sample rate and channel count. WAV and Wave64 can retain only the tags their containers support. PCM may be larger than the original."
                         else if (!o.video)
-                            "Only the first audio track is saved. Tags, artwork and layout metadata may be lost. AAC and Vorbis are lossy. PCM precision follows your selection. A lossless container cannot recover discarded detail."
+                            "The primary audio track is saved. Supported descriptive tags are copied and checked. Artwork and format-specific metadata may be lost. AAC and Vorbis are lossy. PCM precision follows your selection. A lossless container cannot recover discarded detail."
                         else
-                            "Re-encoding is lossy. Only the requested primary tracks are saved. Extra tracks, subtitles, chapters and tags may be removed. Output may be larger."
+                            "Re-encoding is lossy. Only the requested primary tracks are saved. Supported container tags are copied and checked. Extra tracks, subtitles and chapters may be removed. Output may be larger."
                 )
             },
             confirmButton = {
@@ -289,7 +292,14 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
             modifier = Modifier.imePadding(),
             topBar = {
                 TopAppBar(
-                    title = { Text(title, fontSize = 26.sp) },
+                    title = {
+                        Text(
+                            title,
+                            fontSize = 26.sp,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    },
                     navigationIcon = {
                         if (!root)
                             IconButton({ back() }) {

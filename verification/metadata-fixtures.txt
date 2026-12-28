@@ -1,0 +1,3 @@
+Vorbis to WAV and FLAC retains title, artist, and comment
+Audio tag removal clears both container and stream tags
+MP4 metadata remux retains tags with identical decoded video frames

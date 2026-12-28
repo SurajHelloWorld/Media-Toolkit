@@ -127,6 +127,60 @@ private suspend fun Context.ff(input: File, args: List<String>, out: File? = nul
     )
 }
 
+private suspend fun Context.probeTags(input: File): Map<String, String> =
+    mediaTags(
+        JSONObject(
+            runTool(
+                "ffprobe",
+                listOf(
+                    "-v",
+                    "error",
+                    "-protocol_whitelist",
+                    "file",
+                    "-show_entries",
+                    "format_tags:stream=codec_type:stream_tags",
+                    "-of",
+                    "json",
+                    input.path,
+                ),
+            )
+        )
+    )
+
+suspend fun Context.preserveVideoTags(
+    source: Source,
+    output: File,
+    stage: (String) -> Unit,
+): String {
+    stage("Reading source metadata")
+    val tags =
+        try {
+            withInput(source) { probeTags(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return "Source container metadata could not be read"
+        }
+    if (tags.isEmpty()) return metadataReport(tags, emptyMap())
+    val tagged = File.createTempFile("media-tagged-", ".mp4", cacheDir)
+    try {
+        stage("Preserving MP4 metadata")
+        ff(
+            output,
+            listOf("-map", "0", "-c", "copy", "-movflags", "+use_metadata_tags") +
+                metadataArguments(tags),
+            tagged,
+        )
+        val report = metadataReport(tags, probeTags(tagged))
+        check(tagged.renameTo(output)) {
+            "Could not replace the staged export with the tagged copy."
+        }
+        return report
+    } finally {
+        tagged.delete()
+    }
+}
+
 private suspend fun Context.probe(input: File, track: String): JSONObject {
     val result =
         runTool(
@@ -249,12 +303,14 @@ suspend fun Context.nativeAudio(
 ): String =
     withInput(s) { input ->
         val src = probe(input, "a")
+        val tags = if (o.stripTags) emptyMap() else probeTags(input)
         val sampleRate = src.getInt("sample_rate")
         val channels = src.getInt("channels")
         val type = src.getString("codec_name")
         val rate = if (o.tool == Tool.Decode) sampleRate else o.rate?.toIntOrNull() ?: sampleRate
         require(rate in 8000..384000)
         val args = mutableListOf("-map", "0:a:0", "-map_metadata", if (o.stripTags) "-1" else "0")
+        if (o.stripTags) args += listOf("-map_metadata:s", "-1", "-map_chapters", "-1")
         val codec =
             when (o.audioFormat) {
                 "WAV",
@@ -288,6 +344,7 @@ suspend fun Context.nativeAudio(
             }
         }
         if (o.audioFormat == "WAV") args += listOf("-rf64", "auto")
+        args += metadataArguments(tags)
         ff(input, args, file)
         stage("Checking audio")
         val result = probe(file, "a")
@@ -310,7 +367,9 @@ suspend fun Context.nativeAudio(
                 "Output duration mismatch"
             }
         ff(file, listOf("-map", "0:a:0", "-f", "null"))
-        "${if("copy" in args)"Stream copy" else "Software"} · $wanted · $rate Hz · $channels ch"
+        val tagReport =
+            if (o.stripTags) "Source tags omitted" else metadataReport(tags, probeTags(file))
+        "${if("copy" in args)"Stream copy" else "Software"} · $wanted · $rate Hz · $channels ch\n$tagReport"
     }
 
 suspend fun Context.render(s: Source, o: Options, out: File, preview: Boolean = false) =

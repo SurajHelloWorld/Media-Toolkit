@@ -156,13 +156,14 @@ suspend fun Context.decode(
 }
 
 suspend fun Context.encode(s: Source, o: Options, file: File, stage: (String) -> Unit): Candidate {
+    val tags = if (o.stripTags) emptyMap() else readImageTags(s)
     val widths =
         if (o.target && o.allowResize && o.format in listOf("JPEG", "PNG", "HEIC", "JPEG XL"))
             listOf(0, max(1, s.w * 90 / 100), max(1, s.w * 75 / 100), max(1, s.w / 2)).distinct()
         else listOf(0)
     for (w in widths) {
         try {
-            return encodeWidth(s, o, file, w, stage)
+            return encodeWidth(s, o, file, w, tags, stage)
         } catch (t: IllegalArgumentException) {
             if (w == widths.last() || t.message?.startsWith("Smallest tested") != true) throw t
         }
@@ -175,6 +176,7 @@ private suspend fun Context.encodeWidth(
     o: Options,
     file: File,
     trialWidth: Int,
+    tags: Map<String, String>,
     stage: (String) -> Unit,
 ): Candidate {
     if (o.tool == Tool.Repack || o.tool == Tool.Restore) {
@@ -203,12 +205,13 @@ private suspend fun Context.encodeWidth(
         require(!o.target || accepts(file.length(), o.bytes!!, o.exact)) {
             "Measured ${file.length()} bytes. This format cannot reach the requested size. Try At most or resize."
         }
-        return Candidate(file, o.format + " · ${file.length()} bytes")
+        val metadata = if (tags.isEmpty()) "" else "\nThis output cannot carry the source EXIF tags"
+        return Candidate(file, o.format + " · ${file.length()} bytes" + metadata)
     }
     val png = o.format == "PNG"
     val fixed = png || (o.format == "JPEG XL" && o.lossless)
     val target = if (o.target) o.bytes!! else 0L
-    val same = s.mime == o.outputMime && !o.lossless
+    val same = s.mime == o.outputMime && !o.lossless && !o.stripTags
     if (o.target && same && accepts(s.size, target, o.exact)) {
         require(s.w.toLong() * s.h <= Runtime.getRuntime().maxMemory() / 10) {
             "Image exceeds the verification memory budget. Resize first."
@@ -225,6 +228,7 @@ private suspend fun Context.encodeWidth(
             decode(s, if (o.tool == Tool.Resize) o.imageWidth(s) else trialWidth, o = o),
             o,
         )
+    val saveExif = o.format in listOf("JPEG", "PNG")
     val tmp = File(file.path + ".trial")
     var best = -1
     var smallest = Long.MAX_VALUE
@@ -280,6 +284,7 @@ private suspend fun Context.encodeWidth(
                         )
                     )
                 }
+            if (saveExif) writeImageTags(tmp, tags, bitmap.width, bitmap.height)
             val n = tmp.length()
             smallest = min(smallest, n)
             if (!o.target || n <= target) {
@@ -319,7 +324,14 @@ private suspend fun Context.encodeWidth(
             file.writeBytes(padded)
             info += " · $gap padding bytes"
         }
-        return Candidate(file, info)
+        val metadata =
+            when {
+                o.stripTags -> "Source EXIF omitted"
+                saveExif -> imageTagReport(file, tags)
+                tags.isNotEmpty() -> "This output cannot carry the source EXIF tags"
+                else -> "No supported source EXIF tags found"
+            }
+        return Candidate(file, "$info\n$metadata")
     } finally {
         bitmap.recycle()
         tmp.delete()
@@ -470,6 +482,7 @@ suspend fun Context.publish(s: Source, o: Options, file: File): Uri {
     val uri =
         r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Can't create output")
     try {
+        val expected = MessageDigest.getInstance("SHA-256")
         r.openOutputStream(uri)!!.use { out ->
             file.inputStream().use { input ->
                 val buffer = ByteArray(65536)
@@ -477,11 +490,12 @@ suspend fun Context.publish(s: Source, o: Options, file: File): Uri {
                     currentCoroutineContext().ensureActive()
                     val n = input.read(buffer)
                     if (n < 0) break
+                    expected.update(buffer, 0, n)
                     out.write(buffer, 0, n)
                 }
             }
         }
-        require(digest(file.inputStream()).contentEquals(digest(r.openInputStream(uri)!!))) {
+        require(expected.digest().contentEquals(digest(r.openInputStream(uri)!!))) {
             "Destination check failed"
         }
         check(

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.local.toolkit.RouteTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-28T05:32:29.897Z" hostname="fb95a1cfdee2" time="0.02">
+<testsuite name="dev.local.toolkit.RouteTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-28T06:04:37.585Z" hostname="fb95a1cfdee2" time="0.03">
   <properties/>
-  <testcase name="neverRetryRejectedCandidates" classname="dev.local.toolkit.RouteTest" time="0.018"/>
-  <testcase name="strictHardwareDoesNotUseSoftware" classname="dev.local.toolkit.RouteTest" time="0.001"/>
+  <testcase name="neverRetryRejectedCandidates" classname="dev.local.toolkit.RouteTest" time="0.022"/>
+  <testcase name="strictHardwareDoesNotUseSoftware" classname="dev.local.toolkit.RouteTest" time="0.003"/>
   <testcase name="decodeDoesNotImplyEncode" classname="dev.local.toolkit.RouteTest" time="0.001"/>
   <testcase name="independentDirections" classname="dev.local.toolkit.RouteTest" time="0.0"/>
   <testcase name="formatStaysExplicit" classname="dev.local.toolkit.RouteTest" time="0.0"/>

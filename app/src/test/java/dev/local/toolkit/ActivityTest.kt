@@ -77,6 +77,62 @@ class ActivityTest {
     }
 
     @Test
+    fun preservesExifThroughResizeAndExactTarget() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        val original = File(ctx.cacheDir, "tagged.jpg")
+        val bitmap = Bitmap.createBitmap(320, 200, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.GREEN)
+        original.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        bitmap.recycle()
+        val tags =
+            mapOf(
+                "Make" to "Test camera",
+                "Artist" to "Test author",
+                "DateTimeOriginal" to "2025:05:06 10:11:12",
+                "GPSLatitude" to "37/1,15/1,0/1",
+                "GPSLatitudeRef" to "N",
+            )
+        writeImageTags(original, tags, 320, 200)
+        val source =
+            Source(
+                android.net.Uri.fromFile(original).toString(),
+                original.name,
+                original.length(),
+                "image/jpeg",
+                320,
+                200,
+            )
+        val initial = ctx.readImageTags(source)
+        tags.forEach { (name, value) -> Assert.assertEquals(value, initial[name]) }
+
+        val output = File(ctx.cacheDir, "tagged-output.png")
+        ctx.encode(source, Options(Tool.Resize, width = "160", format = "PNG"), output) {}
+        val resized = androidx.exifinterface.media.ExifInterface(output)
+        Assert.assertEquals("160", resized.getAttribute("ImageWidth"))
+        Assert.assertEquals("100", resized.getAttribute("ImageLength"))
+        Assert.assertEquals(
+            "${initial.size} metadata tags verified",
+            imageTagReport(output, initial),
+        )
+
+        ctx.encode(source, Options(Tool.Target, format = "PNG"), output) {}
+        Assert.assertEquals(50_000L, output.length())
+        Assert.assertEquals(
+            "${initial.size} metadata tags verified",
+            imageTagReport(output, initial),
+        )
+
+        ctx.encode(
+            source,
+            Options(Tool.Resize, width = "160", format = "PNG", stripTags = true),
+            output,
+        ) {}
+        Assert.assertNull(
+            androidx.exifinterface.media.ExifInterface(output).getAttribute("GPSLatitude")
+        )
+    }
+
+    @Test
     fun padding() {
         for (png in listOf(true, false)) {
             val image = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
