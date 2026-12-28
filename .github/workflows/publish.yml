@@ -1,0 +1,27 @@
+name: Publish signed Android 1.1.1
+on:
+  push:
+    branches: [release-assets/v1.1.1]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify signed APK bytes
+        run: echo 'd33b5387a098a6730abda516e8b5577c34914c5e0bfc129e9feb1af8315f1132  Media-Toolkit-1.1.1.apk' | sha256sum --check
+      - name: Publish release and APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1.1.1 Media-Toolkit-1.1.1.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target c8fb0736a0e32ad1103a3ae05e9f43cd90769127 \
+            --title 'Media Toolkit 1.1.1' \
+            --notes-file release-notes.md
