@@ -187,10 +187,9 @@ class ExportService : Service() {
                 when {
                     e.prepared != null -> e.info
                     e.options.image -> encode(e.source, e.options, out, ::stage).info
-                    else -> {
-                        transcode(e.source, e.options, out, ::stage)
-                        if (e.options.video) "MP4 · H.264" else "M4A · AAC"
-                    }
+                    !e.options.video -> nativeAudio(e.source, e.options, out, ::stage)
+                    e.options.copyVideo -> copySilent(e.source, out, ::stage)
+                    else -> runVideo(e.source, e.options, out, ::stage)
                 }
             ensureActiveForExport()
             stage("Verifying and saving")
@@ -278,7 +277,11 @@ class Editor(private val app: Toolkit) : ViewModel() {
                 if (
                     tool != null &&
                         errors.isEmpty() &&
-                        files.all { it.mime.startsWith(tool.mime + "/") }
+                        files.all {
+                            it.mime.startsWith(tool.mime + "/") &&
+                                (tool != Tool.Repack || it.mime == "image/jpeg") &&
+                                (tool != Tool.Restore || it.mime == "image/jxl")
+                        }
                 )
                     choose(tool)
             }
@@ -291,9 +294,14 @@ class Editor(private val app: Toolkit) : ViewModel() {
                 list,
                 Options(
                     tool,
-                    if (list.any { it.alpha } || list.first().mime == "image/png") "PNG"
+                    if (tool == Tool.Repack) "JPEG XL"
+                    else if (tool == Tool.Restore) "JPEG"
+                    else if (list.all { it.special } && tool != Tool.Target) "PNG 16"
+                    else if (list.any { it.alpha } || list.first().mime == "image/png") "PNG"
                     else "JPEG",
                     list.first().w.toString(),
+                    acceleration = app.prefs.getString("accel", "Automatic"),
+                    copyVideo = tool == Tool.Mute && list.all { it.details.contains("video/avc") },
                 ),
             )
         )
@@ -306,11 +314,11 @@ class Editor(private val app: Toolkit) : ViewModel() {
         reset(d.copy(busy = true, candidate = null, message = ""))
         work =
             viewModelScope.launch {
-                val file = File(app.cacheDir, "media-" + UUID.randomUUID())
+                val file = File(app.cacheDir, "media-" + UUID.randomUUID() + "." + d.options!!.ext)
                 try {
                     val candidate =
                         withContext(Dispatchers.IO) {
-                            app.encode(d.sources.first(), d.options!!, file) {}
+                            app.encode(d.sources.first(), d.options, file) {}
                         }
                     state.value = d.copy(candidate = candidate, message = "")
                 } catch (t: CancellationException) {

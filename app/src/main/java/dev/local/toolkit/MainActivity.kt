@@ -26,6 +26,7 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.*
+import androidx.core.content.edit
 import androidx.lifecycle.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.*
@@ -81,7 +82,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = colors) {
                 ToolkitScreen(app, editor, theme) {
                     theme = it
-                    app.prefs.edit().putString("theme", it).apply()
+                    app.prefs.edit { putString("theme", it) }
                 }
             }
         }
@@ -199,7 +200,7 @@ val categories = listOf("Image", "Audio", "Video")
 val descriptions =
     listOf(
         "Resize, convert or set a target size",
-        "Convert or compress to AAC",
+        "Convert, compress or copy audio",
         "Compress, mute or extract audio",
     )
 
@@ -217,7 +218,8 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
     fun pick(t: Tool? = null) {
         vm.requested = t
         picker.launch(
-            if (t == null) arrayOf("image/*", "audio/*", "video/*") else arrayOf(t.mime + "/*")
+            if (t == null || t.mime == "image") arrayOf("*/*")
+            else arrayOf(t.mime + "/*", "application/ogg", "application/octet-stream")
         )
     }
     val o = d.options
@@ -251,8 +253,14 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
             text = {
                 Text(
                     "Downloads / Media Toolkit\n\n" +
-                        if (o.image)
-                            "Re-encoded images use sRGB and lose original metadata. JPEG is lossy. PNG to JPEG changes the format. Existing files stay untouched."
+                        if (o.tool == Tool.Repack || o.tool == Tool.Restore)
+                            "Preserves the original JPEG bitstream, including any private location metadata."
+                        else if (o.image)
+                            "Only the primary still is exported. HDR, gain maps, other frames, profiles, auxiliary data and tags may be lost. Output uses standard dynamic range. Re-encoded images use sRGB and lose original metadata. JPEG is lossy. PNG to JPEG changes the format. Existing files stay untouched."
+                        else if (o.copyVideo)
+                            "Copies the first H.264 video track. Removes audio, subtitles, tags and additional tracks."
+                        else if (!o.video)
+                            "Only the first audio track is saved. Tags, artwork and layout metadata may be lost. AAC and Vorbis are lossy. PCM precision follows your selection. A lossless container cannot recover discarded detail."
                         else
                             "Re-encoding is lossy. Only the requested primary tracks are saved. Extra tracks, subtitles, chapters and tags may be removed. Output may be larger."
                 )
@@ -264,7 +272,7 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                     category = ""
                     tab = 1
                     if (Build.VERSION.SDK_INT >= 33 && !app.prefs.getBoolean("asked", false)) {
-                        app.prefs.edit().putBoolean("asked", true).apply()
+                        app.prefs.edit { putBoolean("asked", true) }
                         notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                     }
                 }) {
@@ -377,12 +385,13 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                                             }) {
                                                 Text("Clear history")
                                             }
+                                            HardwareSettings(app)
                                             Section("Supported formats")
                                             Hint(
-                                                "Read still JPEG, PNG and WebP. Write JPEG and PNG. Transparency requires PNG."
+                                                "Still images · JPEG, PNG, JPEG XL, JP2, TIFF and device HEIF. Read WebP and compatible RAW sensor files. HEIC output needs a device encoder. RAW development produces rendered copies."
                                             )
                                             Hint(
-                                                "Audio and video inputs depend on your device. Export AAC in M4A or H.264 in MP4 using Android codecs. Hardware support varies. Stream copy is unavailable."
+                                                "Audio · WAV, Wave64, FLAC, Ogg Vorbis and M4A. AAC track copy is available on compatible sources. Video · H.264 in MP4. Removing audio can copy H.264 without encoding."
                                             )
                                             Section("Privacy")
                                             Hint(
@@ -416,9 +425,17 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                                                 Section("Choose an action")
                                                 Tool.entries
                                                     .filter {
-                                                        it.mime ==
-                                                            (groups.firstOrNull()
-                                                                ?: category.lowercase())
+                                                        (it != Tool.Repack ||
+                                                            d.sources.all { f ->
+                                                                f.mime == "image/jpeg"
+                                                            }) &&
+                                                            (it != Tool.Restore ||
+                                                                d.sources.all { f ->
+                                                                    f.mime == "image/jxl"
+                                                                }) &&
+                                                            it.mime ==
+                                                                (groups.firstOrNull()
+                                                                    ?: category.lowercase())
                                                     }
                                                     .forEach { tool ->
                                                         Link(
@@ -427,9 +444,9 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                                                                 Tool.Target ->
                                                                     "Exact bytes or an upload limit"
                                                                 Tool.Quality ->
-                                                                    "JPEG quality or lossless PNG"
+                                                                    "Choose image format and quality"
                                                                 Tool.Audio ->
-                                                                    "M4A · Choose a bitrate"
+                                                                    "AAC, WAV, FLAC or Ogg Vorbis"
                                                                 Tool.Video -> "MP4 · H.264"
                                                                 else -> ""
                                                             },

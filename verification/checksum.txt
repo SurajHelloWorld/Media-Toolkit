@@ -1,1 +1,1 @@
-82a1803674b0b4dabf3c8f7e49c22bb82127984834395f0b732cbd9f0484881c  Media-Toolkit-0.1-debug.apk
+bc60f011eb427da16862a1cfd9cc39e31ae64730f82824aa2fd6ae9087b60d7f  Media-Toolkit-0.2-alpha.apk

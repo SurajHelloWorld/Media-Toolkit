@@ -8,7 +8,9 @@ enum class Tool(val title: String, val mime: String) {
     Resize("Resize image", "image"),
     Quality("Convert image", "image"),
     Target("Target size", "image"),
-    Audio("Convert to AAC", "audio"),
+    Repack("Lossless JPEG recompression", "image"),
+    Restore("Reconstruct JPEG", "image"),
+    Audio("Convert audio", "audio"),
     Video("Compress video", "video"),
     Extract("Extract audio", "video"),
     Mute("Remove audio", "video"),
@@ -38,6 +40,19 @@ data class Options(
     val videoRate: String = "4800",
     val audioRate: Int = 128,
     val preset: String = "Balanced",
+    val rate: String? = null,
+    val depth: String? = "16-bit",
+    val vorbis: Int = 5,
+    val stripTags: Boolean = false,
+    val autoWB: Boolean = false,
+    val highlights: Boolean = false,
+    val fastRaw: Boolean = false,
+    val ev: Int = 0,
+    val lossless: Boolean = false,
+    val effort: Int = 5,
+    val acceleration: String? = null,
+    val copyVideo: Boolean = false,
+    val allowResize: Boolean = false,
 ) {
     val image
         get() = tool.mime == "image"
@@ -52,7 +67,18 @@ data class Options(
         get() =
             when {
                 video -> "mp4"
-                !image -> "m4a"
+                !image ->
+                    when (audioFormat) {
+                        "WAV" -> "wav"
+                        "Wave64" -> "w64"
+                        "Ogg Vorbis" -> "ogg"
+                        "FLAC" -> "flac"
+                        else -> "m4a"
+                    }
+                tool == Tool.Repack || format == "JPEG XL" -> "jxl"
+                format == "JP2" -> "jp2"
+                format == "TIFF 16" -> "tif"
+                format == "HEIC" -> "heic"
                 format == "JPEG" -> "jpg"
                 else -> "png"
             }
@@ -77,6 +103,7 @@ data class Options(
     fun valid() =
         when {
             target -> bytes != null
+            !image && !video && rate != null -> rate.toIntOrNull() in 8000..384000
             tool == Tool.Resize -> width.toIntOrNull() in 1..12000
             video -> videoRate.toIntOrNull() in 100..100000
             else -> true

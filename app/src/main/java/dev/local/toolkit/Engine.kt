@@ -5,14 +5,17 @@ import android.graphics.*
 import android.media.*
 import android.net.Uri
 import android.provider.*
+import androidx.core.net.toUri
+import androidx.heifwriter.HeifWriter
 import androidx.media3.common.MediaItem
 import androidx.media3.transformer.*
+import com.awxkee.jxlcoder.*
 import java.io.*
 import java.security.MessageDigest
 import kotlin.math.*
 import kotlinx.coroutines.*
 
-fun Context.readSource(uri: Uri): Source {
+suspend fun Context.readSource(uri: Uri): Source {
     val r = contentResolver
     runCatching { r.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
     var name = "Media"
@@ -26,6 +29,9 @@ fun Context.readSource(uri: Uri): Source {
         }
     val mime = r.getType(uri) ?: ""
     val s = Source(uri.toString(), name, length, mime)
+    inspectNative(s)?.let {
+        return it
+    }
     if (mime.startsWith("image/")) {
         var w = 0
         var h = 0
@@ -33,9 +39,17 @@ fun Context.readSource(uri: Uri): Source {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(r, uri)) { decoder, info, _ ->
                 require(
                     !info.isAnimated &&
-                        info.mimeType in listOf("image/jpeg", "image/png", "image/webp")
+                        info.mimeType in
+                            listOf(
+                                "image/jpeg",
+                                "image/png",
+                                "image/webp",
+                                "image/heic",
+                                "image/heif",
+                                "image/avif",
+                            )
                 ) {
-                    "Choose a still JPEG, PNG or WebP."
+                    "Choose a supported still image."
                 }
                 w = info.size.width
                 h = info.size.height
@@ -59,7 +73,7 @@ fun Context.readSource(uri: Uri): Source {
         val h = v?.getInteger(MediaFormat.KEY_HEIGHT) ?: 0
         val desc =
             listOfNotNull(
-                    v?.let { "$w × $h" },
+                    v?.let { "$w × $h · " + it.getString(MediaFormat.KEY_MIME) },
                     a?.let {
                         "${it.getInteger(MediaFormat.KEY_SAMPLE_RATE)} Hz · ${it.getInteger(MediaFormat.KEY_CHANNEL_COUNT)} ch"
                     },
@@ -77,10 +91,30 @@ fun Context.readSource(uri: Uri): Source {
 
 data class Candidate(val file: File, val info: String)
 
-fun Context.decode(s: Source, width: Int = 0, preview: Boolean = false): Bitmap {
-    return ImageDecoder.decodeBitmap(
-        ImageDecoder.createSource(contentResolver, Uri.parse(s.uri))
-    ) { d, i, _ ->
+suspend fun Context.decode(
+    s: Source,
+    width: Int = 0,
+    preview: Boolean = false,
+    o: Options = Options(Tool.Quality),
+): Bitmap {
+    if (s.special || s.mime == "image/jxl") {
+        val w = if (preview) min(900, s.w) else if (width > 0) width else s.w
+        val h = max(1, (w.toDouble() * s.h / s.w).roundToInt())
+        require(w.toLong() * h <= Runtime.getRuntime().maxMemory() / 16) {
+            "Resize first or export directly to 16-bit PNG."
+        }
+        if (s.special)
+            return specialBitmap(
+                s,
+                if (width > 0) o.copy(tool = Tool.Resize, width = width.toString()) else o,
+                preview,
+            )
+        return JxlCoder.decodeSampled(boundedImage(s), w, h)
+    }
+    return ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, s.uri.toUri())) {
+        d,
+        i,
+        _ ->
         val w =
             when {
                 preview -> min(900, i.size.width)
@@ -99,21 +133,71 @@ fun Context.decode(s: Source, width: Int = 0, preview: Boolean = false): Bitmap 
 }
 
 suspend fun Context.encode(s: Source, o: Options, file: File, stage: (String) -> Unit): Candidate {
+    val widths =
+        if (o.target && o.allowResize && o.format in listOf("JPEG", "PNG", "HEIC", "JPEG XL"))
+            listOf(0, max(1, s.w * 90 / 100), max(1, s.w * 75 / 100), max(1, s.w / 2)).distinct()
+        else listOf(0)
+    for (w in widths) {
+        try {
+            return encodeWidth(s, o, file, w, stage)
+        } catch (t: IllegalArgumentException) {
+            if (w == widths.last() || t.message?.startsWith("Smallest tested") != true) throw t
+        }
+    }
+    error("No matching size")
+}
+
+private suspend fun Context.encodeWidth(
+    s: Source,
+    o: Options,
+    file: File,
+    trialWidth: Int,
+    stage: (String) -> Unit,
+): Candidate {
+    if (o.tool == Tool.Repack || o.tool == Tool.Restore) {
+        val src = boundedImage(s)
+        JxlCoder.isJXL(src)
+        val data =
+            if (o.tool == Tool.Repack) {
+                require(s.mime == "image/jpeg")
+                val encoded = JxlCoder.Convenience.construct(src)
+                require(JxlCoder.Convenience.reconstructJPEG(encoded).contentEquals(src)) {
+                    "JPEG reconstruction failed"
+                }
+                encoded
+            } else JxlCoder.Convenience.reconstructJPEG(src)
+        file.writeBytes(data)
+        return Candidate(
+            file,
+            if (o.tool == Tool.Repack) "Byte-for-byte JPEG reconstruction checked"
+            else "Reconstructed JPEG",
+        )
+    }
+    if (o.format in listOf("TIFF 16", "PNG 16", "JP2")) {
+        stage("Software · " + o.format)
+        render(s, o, file)
+        validateStill(file, o, s)
+        require(!o.target || accepts(file.length(), o.bytes!!, o.exact)) {
+            "Measured ${file.length()} bytes. This format cannot reach the requested size. Try At most or resize."
+        }
+        return Candidate(file, o.format + " · ${file.length()} bytes")
+    }
     val png = o.format == "PNG"
+    val fixed = png || (o.format == "JPEG XL" && o.lossless)
     val target = if (o.target) o.bytes!! else 0L
-    val same = s.mime == if (png) "image/png" else "image/jpeg"
+    val same = s.mime == o.outputMime && !o.lossless
     if (o.target && same && accepts(s.size, target, o.exact)) {
         require(s.w.toLong() * s.h <= Runtime.getRuntime().maxMemory() / 10) {
             "Image exceeds the verification memory budget. Resize first."
         }
-        contentResolver.openInputStream(Uri.parse(s.uri))!!.use { input ->
+        contentResolver.openInputStream(s.uri.toUri())!!.use { input ->
             file.outputStream().use { input.copyTo(it) }
         }
         require(accepts(file.length(), target, o.exact)) { "Source size changed. Choose it again." }
         return Candidate(file, "Original unchanged")
     }
-    require(png || !s.alpha) { "Transparency requires PNG." }
-    val bitmap = decode(s, if (o.tool == Tool.Resize) o.width.toInt() else 0)
+    require(png || o.format == "JPEG XL" || !s.alpha) { "Transparency requires PNG." }
+    val bitmap = decode(s, if (o.tool == Tool.Resize) o.width.toInt() else trialWidth, o = o)
     val tmp = File(file.path + ".trial")
     var best = -1
     var smallest = Long.MAX_VALUE
@@ -125,22 +209,50 @@ suspend fun Context.encode(s: Source, o: Options, file: File, stage: (String) ->
             if (low > high) break
             val q =
                 when {
-                    png -> 100
+                    fixed -> 100
                     !o.target -> o.quality
                     step == 0 -> 100
                     step == 1 -> low
                     else -> (low + high) / 2
                 }
             stage(if (png) "Encoding PNG" else "Testing quality $q")
-            tmp.outputStream().buffered().use {
-                check(
-                    bitmap.compress(
-                        if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG,
+            if (o.format == "JPEG XL") {
+                val data =
+                    JxlCoder.encode(
+                        bitmap,
+                        if (s.alpha) JxlChannelsConfiguration.RGBA
+                        else JxlChannelsConfiguration.RGB,
+                        if (o.lossless) JxlCompressionOption.LOSSLESS
+                        else JxlCompressionOption.LOSSY,
+                        JxlEffort.entries[o.effort.coerceIn(1, 9) - 1],
                         q,
-                        it,
                     )
-                )
-            }
+                tmp.writeBytes(data)
+            } else if (o.format == "HEIC") {
+                tmp.delete()
+                HeifWriter.Builder(
+                        tmp.path,
+                        bitmap.width,
+                        bitmap.height,
+                        HeifWriter.INPUT_MODE_BITMAP,
+                    )
+                    .setQuality(q)
+                    .build()
+                    .use { writer ->
+                        writer.start()
+                        writer.addBitmap(bitmap)
+                        writer.stop(30000)
+                    }
+            } else
+                tmp.outputStream().buffered().use {
+                    check(
+                        bitmap.compress(
+                            if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG,
+                            q,
+                            it,
+                        )
+                    )
+                }
             val n = tmp.length()
             smallest = min(smallest, n)
             if (!o.target || n <= target) {
@@ -150,15 +262,18 @@ suspend fun Context.encode(s: Source, o: Options, file: File, stage: (String) ->
                 }
                 low = q + 1
             } else high = q - 1
-            if (!o.target || png || best == 100) break
+            if (!o.target || fixed || best == 100) break
         }
         require(best >= 0) {
             "Smallest tested file is $smallest bytes. Increase the limit or resize first."
         }
-        bitmap.recycle()
         var info =
-            "${bitmap.width} × ${bitmap.height} · " + if (png) "PNG" else "JPEG quality $best"
+            "${bitmap.width} × ${bitmap.height} · " +
+                if (fixed) o.format else "${o.format} quality $best"
         if (o.target && o.exact && file.length() != target) {
+            require(png || o.format == "JPEG") {
+                "Measured ${file.length()} bytes. Exact padding is unavailable. Use At most."
+            }
             val gap = target - file.length()
             require(gap <= 1_000_000 && target <= 12_000_000) {
                 "Found ${file.length()} bytes. Padding exceeds the safety limit. Use At most."
@@ -187,10 +302,52 @@ suspend fun Context.encode(s: Source, o: Options, file: File, stage: (String) ->
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 suspend fun Context.transcode(s: Source, o: Options, file: File, stage: (String) -> Unit) =
     withContext(Dispatchers.Main) {
-        val done = CompletableDeferred<Unit>()
+        val done = CompletableDeferred<Pair<String?, String?>>()
+        val mode = o.acceleration ?: "Automatic"
+        val actual = java.util.concurrent.atomic.AtomicReference<String?>()
+        val decoder =
+            DefaultDecoderFactory.Builder(this@transcode)
+                .setEnableDecoderFallback(true)
+                .setMediaCodecSelector { mime, secure, tunnel ->
+                    val decoders =
+                        androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT
+                            .getDecoderInfos(mime, secure, tunnel)
+                    if (!mime.startsWith("video/")) decoders.sortedByDescending { it.softwareOnly }
+                    else
+                        chooseCodecs(
+                            decoders,
+                            mode,
+                            { it.hardwareAccelerated },
+                            { it.softwareOnly },
+                        )
+                }
+                .setListener { name, _ ->
+                    if (AndroidCodecs.inventory().any { it.name == name }) actual.set(name)
+                }
+                .build()
         val encoder =
             DefaultEncoderFactory.Builder(this@transcode)
                 .setEnableFallback(false)
+                .setVideoEncoderSelector { mime ->
+                    val encoders =
+                        EncoderUtil.getSupportedEncoders(mime).filter { codec ->
+                            runCatching {
+                                    val cap = codec.getCapabilitiesForType(mime).videoCapabilities!!
+                                    (cap.isSizeSupported(s.w, s.h) ||
+                                        cap.isSizeSupported(s.h, s.w)) &&
+                                        cap.bitrateRange.contains(o.videoRate.toInt() * 1000)
+                                }
+                                .getOrDefault(false)
+                        }
+                    com.google.common.collect.ImmutableList.copyOf(
+                        chooseCodecs(
+                            encoders,
+                            mode,
+                            { it.isHardwareAccelerated },
+                            { it.isSoftwareOnly },
+                        )
+                    )
+                }
                 .setRequestedAudioEncoderSettings(
                     AudioEncoderSettings.Builder().setBitrate(o.audioRate * 1000).build()
                 )
@@ -198,7 +355,17 @@ suspend fun Context.transcode(s: Source, o: Options, file: File, stage: (String)
             encoder.setRequestedVideoEncoderSettings(
                 VideoEncoderSettings.Builder().setBitrate(o.videoRate.toInt() * 1000).build()
             )
-        val builder = Transformer.Builder(this@transcode).setEncoderFactory(encoder.build())
+        val builder =
+            Transformer.Builder(this@transcode)
+                .setAssetLoaderFactory(
+                    DefaultAssetLoaderFactory(
+                        this@transcode,
+                        decoder,
+                        androidx.media3.common.util.Clock.DEFAULT,
+                        null,
+                    )
+                )
+                .setEncoderFactory(encoder.build())
         if (o.video) builder.setVideoMimeType("video/avc")
         if (o.tool != Tool.Mute) builder.setAudioMimeType("audio/mp4a-latm")
         val transformer =
@@ -209,7 +376,7 @@ suspend fun Context.transcode(s: Source, o: Options, file: File, stage: (String)
                             composition: Composition,
                             exportResult: ExportResult,
                         ) {
-                            done.complete(Unit)
+                            done.complete(actual.get() to exportResult.videoEncoderName)
                         }
 
                         override fun onError(
@@ -217,11 +384,7 @@ suspend fun Context.transcode(s: Source, o: Options, file: File, stage: (String)
                             exportResult: ExportResult,
                             exportException: ExportException,
                         ) {
-                            done.completeExceptionally(
-                                IllegalStateException(
-                                    "Device could not convert this file (${exportException.errorCodeName}). Try another rate or source."
-                                )
-                            )
+                            done.completeExceptionally(exportException)
                         }
                     }
                 )
@@ -236,7 +399,7 @@ suspend fun Context.transcode(s: Source, o: Options, file: File, stage: (String)
             val progress = ProgressHolder()
             while (!done.isCompleted) {
                 if (transformer.getProgress(progress) == Transformer.PROGRESS_STATE_AVAILABLE)
-                    stage("Encoding ${progress.progress}%")
+                    stage("Encoding ${progress.progress}%" + (actual.get()?.let { " · $it" } ?: ""))
                 delay(350)
             }
             done.await()
@@ -262,15 +425,29 @@ suspend fun Context.publish(s: Source, o: Options, file: File): Uri {
     val r = contentResolver
     require(file.length() > 0) { "Empty output" }
     if (o.target) require(accepts(file.length(), o.bytes!!, o.exact)) { "Byte check failed" }
-    if (o.image) {
-        val decoded = BitmapFactory.decodeFile(file.path) ?: error("Unreadable image")
-        val expectedW = if (o.tool == Tool.Resize) o.width.toInt() else s.w
+    if (o.image && o.format in listOf("TIFF 16", "PNG 16", "JP2")) validateStill(file, o, s)
+    else if (o.image) {
+        val decoded =
+            (if (o.ext == "jxl") JxlCoder.decode(file.readBytes())
+            else BitmapFactory.decodeFile(file.path)) ?: error("Unreadable image")
+        val expectedW =
+            when {
+                o.tool == Tool.Resize -> o.width.toInt()
+                o.target &&
+                    o.allowResize &&
+                    decoded.width in listOf(90, 75, 50).map { max(1, s.w * it / 100) } ->
+                    decoded.width
+                else -> s.w
+            }
         val expectedH = max(1, (expectedW.toDouble() * s.h / s.w).roundToInt())
         val oriented = decoded.width == expectedW && decoded.height == expectedH
-        val preservedRotation = o.target && decoded.width == s.h && decoded.height == s.w
+        val preservedRotation =
+            (o.target || o.tool == Tool.Restore || o.tool == Tool.Repack) &&
+                decoded.width == s.h &&
+                decoded.height == s.w
         require(oriented || preservedRotation) { "Unexpected image dimensions" }
         decoded.recycle()
-    } else {
+    } else if (o.video) {
         val ex = MediaExtractor()
         try {
             ex.setDataSource(file.path)
@@ -288,7 +465,17 @@ suspend fun Context.publish(s: Source, o: Options, file: File): Uri {
             ) {
                 "Unexpected output tracks"
             }
-            ex.selectTrack(0)
+            val video = ex.getTrackFormat(tracks.indexOf("video/avc"))
+            val width = video.getInteger(MediaFormat.KEY_WIDTH)
+            val height = video.getInteger(MediaFormat.KEY_HEIGHT)
+            require((s.w == width && s.h == height) || (s.h == width && s.w == height)) {
+                "Video dimensions changed."
+            }
+            if (s.duration > 0 && video.containsKey(MediaFormat.KEY_DURATION))
+                require(abs(video.getLong(MediaFormat.KEY_DURATION) / 1000 - s.duration) < 1000) {
+                    "Video duration changed."
+                }
+            ex.selectTrack(tracks.indexOf("video/avc"))
             require(ex.sampleSize > 0) { "Empty track" }
         } finally {
             ex.release()
@@ -300,14 +487,7 @@ suspend fun Context.publish(s: Source, o: Options, file: File): Uri {
                 MediaStore.MediaColumns.DISPLAY_NAME,
                 s.name.substringBeforeLast('.').take(60) + "-export." + o.ext,
             )
-            put(
-                MediaStore.MediaColumns.MIME_TYPE,
-                when {
-                    o.video -> "video/mp4"
-                    !o.image -> "audio/mp4"
-                    else -> "image/" + o.format.lowercase()
-                },
-            )
+            put(MediaStore.MediaColumns.MIME_TYPE, o.outputMime)
             put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Media Toolkit")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }

@@ -1,37 +1,38 @@
-# Media Toolkit • Android developer preview
+# Media Toolkit 0.2 alpha
 
-Open the folder containing settings.gradle in Android Studio. Use JDK 21, Android SDK 36, Build Tools 35.0.0 and the included Gradle 8.13 wrapper. Install the SDK packages through Android Studio and set your SDK path there or via ANDROID_HOME.
+Android 10 and later. The app runs offline and saves checked copies under Downloads / Media Toolkit. Select locally available files in Android's document picker. A third-party cloud provider may require its own network connection. This is a developer-signed test build. Do not distribute through a store without release testing and licensing review.
+
+## Build
+
+Open the project in Android Studio or use Linux x86-64 with JDK 21, Android SDK Platform 37.0, Build Tools 36.0.0, Platform Tools, NDK r28c (28.2.13676358) and ANDROID_HOME set. The wrapper pins Gradle 9.9.4. Build dependencies need network access on first setup. This has no effect on installed offline processing.
 
     ./gradlew assembleDebug testDebugUnitTest lintDebug
     adb install -r app/build/outputs/apk/debug/app-debug.apk
 
-The first build downloads build dependencies. The installed app operates offline on Android 10 (API 29) or later. This is a debug build signed with a development key. A newly built debug APK with a different signing key requires uninstalling the old one first, which clears private settings and history.
+Source includes prebuilt FFmpeg, FFprobe and LibRaw workers. For a clean native rebuild on Linux use bash, gcc, GNU make, pkg-config, curl, tar, xz-utils and the NDK. Start in a new checkout. The four exact source archives are in native/archives. The scripts verify SHA-256 before unpacking. A missing source archive is fetched on the build machine.
+
+    export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+    bash native/build.sh arm64-v8a
+    bash native/build.sh x86_64
+    ./gradlew assembleDebug
+
+Use a test device with a matching ABI. Rebuilding with another signing key requires uninstalling the existing debug build, which clears private data. No signing keys are included.
 
 ## Try it
 
-1. On Tools, choose a local JPEG. Tap Target size, select 50 KB and preview. Check actual bytes and any padding, then export. The first image uses the staged preview. Remaining batch members are encoded separately. If Exact is impossible, select At most or change the target.
-2. Select a local FLAC or MP4. Choose an operation and bitrate. Media3 uses installed Android codecs with encoder fallback disabled. Keep the app visible when starting an export. Allow notifications for progress if desired.
-3. Open Jobs to cancel, retry or share. Completed files are in Downloads / Media Toolkit. Retry starts from the source. If its provider grant expired, pick it again.
+1. Choose a local JPEG → Target size → 50 KB → Exact → preview. Zoom by tapping the comparison. Export and check 50,000 bytes. At most keeps an eligible smaller original. Optional resizing tries widths of 90%, 75% and 50% only after full-size failure. The first file's staged candidate is reused and each remaining file is checked separately. JPEG and PNG support validated non-rendering padding, up to 1 MB for outputs up to 12 MB. Other formats require natural matches.
+2. Select a JPEG → Lossless JPEG recompression → export. The app checks byte-identical reconstruction. Choose that JXL → Reconstruct JPEG. Ordinary pixel-encoded JXL files may lack reconstruction data.
+3. Pick a supported camera original → Convert image. Select white balance and exposure, then use Advanced for highlight blending and demosaicing. A half-size sensor development supplies the preview. Choose PNG 16 or TIFF 16 for a 16-bit output. The original stays untouched.
+4. For audio choose Convert audio or Extract audio. Choose the requested sample format and use Advanced for an optional custom rate. Check the actual codec, rate, channels, duration and playback. Copy audio accepts AAC only. For video choose Remove audio on H.264 to test packet copy, or Compress video to test a new encode.
+5. Settings → Advanced → Hardware capabilities reads Android codec information on demand. Expand a row to inspect platform-reported limits. Set the preferred strategy before choosing files or override it in Advanced. Compare the completed job's codec names with the device listing.
+6. Check Jobs for cancellation, retry from the original, sharing and history. Interrupting a job can leave an unpublished MediaStore row until Android expires it. Review the finished copy before deleting any original.
 
-## Implementation
+## Validation
 
-Kotlin, Compose Material 3, edge-to-edge activity, responsive bottom navigation / rail, lifecycle-aware state collection, retained editor ViewModel and a sequential foreground service. The app uses the system document picker, read grants and MediaStore pending writes. App-private preferences keep recent jobs. The app has no network permission. Cloud-backed picker providers can require their own connection.
+Read verification/ and CHANGES.md. Local host media checks need Python, NumPy, tifffile, Pillow, FFmpeg and FFprobe. Put cjxl and djxl on PATH to exercise JPEG XL. To build the Linux sensor test helper, unpack the bundled LibRaw archive then run these commands from the project root with SRC pointing to its unpacked directory.
 
-ImageDecoder and Bitmap perform still-image work. Image output is decoded, checked for width and copied with SHA-256 readback verification. Target size uses decimal units. At most preserves qualifying originals. Exact may insert JPEG COM segments or an ancillary PNG chunk. The app checks decoded pixel equality on padded candidates. Padding is limited to one million bytes and a 12 MB final size. Larger natural matches can pass up to 50 MB. Memory limits depend on the device. Try resizing first for large images. JPEG loses quality and re-encoding removes original metadata. PNG compression does not reduce dimensions automatically.
+    (cd "$SRC" && ./configure --disable-examples --disable-jasper --disable-lcms --disable-jpeg --disable-openmp --disable-shared CXXFLAGS=-O1 && make -j2 lib/libraw.la)
+    g++ -I"$SRC" native/raw.cpp "$SRC/lib/.libs/libraw.a" -lz -o /tmp/toolkit-develop
+    python3 native/fixtures.py /tmp/toolkit-develop
 
-Media3 Transformer writes AAC in MP4 audio, or H.264 video in MP4. Checks cover tracks, a sample and destination byte integrity, not full playback. File size estimates assume constant average rate. Input support and actual bitrates depend on the device. An interrupted process may leave an unpublished pending row until Android expires it. Avoid deleting source files before checking results.
-
-## Scope and device QA
-
-This preview uses Android codecs. The proposed C++ FFmpeg backend, full waveform and timeline editors, configurable destinations, advanced stream mapping, custom presets, and full accessibility, performance and release qualification remain future work. The command view is illustrative only. The app never launches a shell.
-
-Before public distribution test physical devices, clean install in airplane mode, local and removable storage, rotation, background limits, cancellation, interruptions, low space, large photos, TalkBack, 200% font scaling, SDR/HDR sources, codec compatibility and final playback. Use a production signing key and review dependency notices and codec rights before publishing.
-
-## Google references
-
-- https://developer.android.com/topic/architecture/recommendations
-- https://developer.android.com/develop/ui/compose/layouts/adaptive/build-adaptive-navigation
-- https://developer.android.com/develop/ui/compose/system/insets
-- https://developer.android.com/media/media3/transformer
-- https://developer.android.com/develop/background-work/services/fgs/service-types
-- https://developer.android.com/training/data-storage/shared/media
+The tests use synthetic fixtures and Linux tools. The Android workers, Android JPEG XL bridge, hardware codecs and actual storage providers require physical validation. Before relying on them, test offline installation, failed encoders, interrupted writes, low storage, long files, rotation, background timeouts, voices and motion with known sync, HDR and color profiles, OEM RAW samples, process death, TalkBack and large text. Test Qualcomm, MediaTek, Exynos and Tensor devices plus an x86-64 emulator.

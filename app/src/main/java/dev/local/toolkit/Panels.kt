@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
 import androidx.lifecycle.*
 import kotlinx.coroutines.*
 
@@ -60,22 +61,51 @@ fun Files(d: Draft, vm: Editor) {
 }
 
 @Composable
-fun Preview(s: Source, c: Candidate?) {
+fun Preview(s: Source, c: Candidate?, o: Options) {
     val ctx = LocalContext.current
     if (s.mime.startsWith("image")) {
         var zoom by rememberSaveable { mutableStateOf(false) }
         val images by
-            produceState<Pair<android.graphics.Bitmap?, android.graphics.Bitmap?>?>(null, s, c) {
+            produceState<Pair<android.graphics.Bitmap?, android.graphics.Bitmap?>?>(
+                null,
+                s,
+                c,
+                o.ev,
+                o.autoWB,
+                o.fastRaw,
+                o.highlights,
+            ) {
                 value =
                     withContext(Dispatchers.IO) {
                         runCatching {
-                                ctx.decode(s, preview = true) to
+                                ctx.decode(s, preview = true, o = o) to
                                     c?.let {
                                         val options =
                                             BitmapFactory.Options().apply {
                                                 inSampleSize = maxOf(1, maxOf(s.w, s.h) / 900)
                                             }
-                                        BitmapFactory.decodeFile(it.file.path, options)
+                                        when (o.ext) {
+                                            "jxl" ->
+                                                com.awxkee.jxlcoder.JxlCoder.decodeSampled(
+                                                    it.file.readBytes(),
+                                                    900,
+                                                    900,
+                                                )
+                                            "jp2",
+                                            "tif" ->
+                                                ctx.specialBitmap(
+                                                    s.copy(
+                                                        uri =
+                                                            android.net.Uri.fromFile(it.file)
+                                                                .toString(),
+                                                        name = "candidate." + o.ext,
+                                                        mime = o.outputMime,
+                                                    ),
+                                                    o,
+                                                    true,
+                                                )
+                                            else -> BitmapFactory.decodeFile(it.file.path, options)
+                                        }
                                     }
                             }
                             .getOrNull()
@@ -110,7 +140,7 @@ fun Preview(s: Source, c: Candidate?) {
         val view =
             remember(s) {
                 VideoView(ctx).apply {
-                    setVideoURI(Uri.parse(s.uri))
+                    setVideoURI(s.uri.toUri())
                     setMediaController(MediaController(ctx).also { it.setAnchorView(this) })
                     setOnPreparedListener { it.seekTo(1) }
                     setOnCompletionListener { playing = false }
@@ -179,14 +209,49 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                     maxLines = 1,
                 )
         }
-        Preview(s, d.candidate)
+        Preview(s, d.candidate, o)
         Files(d, vm)
     }
     val inspector: @Composable () -> Unit = {
         Choices(listOf("Normal", "Advanced"), if (advanced) "Advanced" else "Normal") {
             advanced = it == "Advanced"
         }
-        if (o.image) {
+        if (o.tool == Tool.Repack || o.tool == Tool.Restore) {
+            Text(
+                if (o.tool == Tool.Repack) "JPEG → reversible JPEG XL"
+                else "JPEG XL → original JPEG"
+            )
+            Hint(
+                if (o.tool == Tool.Repack)
+                    "Every export is reconstructed and compared byte for byte."
+                else "Requires a JPEG XL containing reconstruction data."
+            )
+        } else if (o.image) {
+            if (d.sources.any { it.raw }) {
+                Section("RAW development")
+                Choices(listOf("Camera WB", "Auto WB"), if (o.autoWB) "Auto WB" else "Camera WB") {
+                    vm.edit(o.copy(autoWB = it == "Auto WB"))
+                }
+                Text("Exposure · ${o.ev} EV")
+                ValueSlider(
+                    o.ev.toFloat(),
+                    { vm.edit(o.copy(ev = it.toInt())) },
+                    valueRange = -3f..3f,
+                    steps = 5,
+                )
+                if (advanced) {
+                    Choices(listOf("AHD", "Linear"), if (o.fastRaw) "Linear" else "AHD") {
+                        vm.edit(o.copy(fastRaw = it == "Linear"))
+                    }
+                    CheckLine("Blend highlights", o.highlights) { vm.edit(o.copy(highlights = it)) }
+                }
+                TextButton({
+                    vm.edit(o.copy(ev = 0, autoWB = false, fastRaw = false, highlights = false))
+                }) {
+                    Text("Reset development")
+                }
+                Hint("Half-size sensor preview. Choose PNG 16 or TIFF 16 for full precision.")
+            }
             if (o.tool != Tool.Resize)
                 Choices(
                     listOf("Quality", "Target size"),
@@ -196,17 +261,12 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                 }
             if (o.target) {
                 NumberField("Target (${o.unit})", o.amount, true) { vm.edit(o.copy(amount = it)) }
-                Choices(
-                    if (advanced || o.unit == "B") listOf("KB", "MB", "B") else listOf("KB", "MB"),
-                    o.unit,
-                ) {
-                    vm.edit(o.copy(unit = it))
-                }
+                Choices(listOf("KB", "MB", "B"), o.unit) { vm.edit(o.copy(unit = it)) }
                 Hint(o.bytes?.let { "$it bytes" } ?: "Enter 1–50,000,000 whole bytes.")
                 FlowRow {
-                    listOf(20, 50, 100, 200).forEach { kb ->
+                    listOf(10, 20, 30, 50, 100, 200, 500, 1000).forEach { kb ->
                         TextButton({ vm.edit(o.copy(amount = "$kb", unit = "KB")) }) {
-                            Text("$kb KB")
+                            Text(if (kb == 1000) "1 MB" else "$kb KB")
                         }
                     }
                 }
@@ -217,6 +277,15 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                     if (o.exact) "May add non-rendering padding to reach the exact byte count."
                     else "Keeps a matching smaller original unchanged."
                 )
+            }
+            if (o.target && o.format in listOf("JPEG", "PNG", "HEIC", "JPEG XL")) {
+                CheckLine("Allow resizing", o.allowResize) { vm.edit(o.copy(allowResize = it)) }
+                if (o.allowResize)
+                    Hint(
+                        "Try original size, then " +
+                            listOf(90, 75, 50).joinToString { "${maxOf(1,s.w*it/100)} px" } +
+                            " wide for the first image."
+                    )
             }
             if (o.tool == Tool.Resize) {
                 NumberField("Width in pixels", o.width) { vm.edit(o.copy(width = it)) }
@@ -229,15 +298,51 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
             }
             Section("Output format")
             Choices(
-                if (d.sources.any { it.alpha }) listOf("PNG") else listOf("JPEG", "PNG"),
+                buildList {
+                    if (d.sources.none { it.alpha }) add("JPEG")
+                    add("PNG")
+                    add("JPEG XL")
+                    if (d.sources.none { it.alpha }) {
+                        add("HEIC")
+                        if (
+                            d.sources.all {
+                                it.special ||
+                                    it.mime in listOf("image/jpeg", "image/png", "image/webp")
+                            }
+                        )
+                            add("JP2")
+                    }
+                    if (d.sources.all { it.special }) {
+                        add("TIFF 16")
+                        add("PNG 16")
+                    }
+                },
                 o.format,
             ) {
-                vm.edit(o.copy(format = it))
+                vm.edit(o.copy(format = it, allowResize = false))
             }
-            if (o.format == "JPEG" && (!o.target || advanced)) {
+            if (o.format == "JPEG XL") {
+                CheckLine("Lossless pixel encoding", o.lossless) { vm.edit(o.copy(lossless = it)) }
+                if (advanced) {
+                    Text("Encoder effort · ${o.effort}")
+                    ValueSlider(
+                        o.effort.toFloat(),
+                        { vm.edit(o.copy(effort = it.toInt())) },
+                        valueRange = 1f..9f,
+                        steps = 7,
+                    )
+                }
+            }
+            if (o.format == "HEIC") Hint("Requires a compatible device HEIC encoder.")
+            if (o.format == "JP2") Hint("Reversible JPEG 2000 transform · 8-bit RGB input")
+            if (
+                o.format in listOf("JPEG", "HEIC", "JPEG XL") &&
+                    !(o.format == "JPEG XL" && o.lossless) &&
+                    (!o.target || advanced)
+            ) {
                 val q = if (o.target) o.minQuality else o.quality
                 Text((if (o.target) "Minimum quality" else "Quality") + " · $q")
-                Slider(
+                ValueSlider(
                     q.toFloat(),
                     {
                         vm.edit(
@@ -261,7 +366,62 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                 if (o.exact) TextButton({ vm.edit(o.copy(exact = false)) }) { Text("Use At most") }
             }
         } else {
-            if (o.video) {
+            if (o.tool == Tool.Mute && d.sources.all { it.details.contains("video/avc") }) {
+                CheckLine("Copy video without re-encoding", o.copyVideo) {
+                    vm.edit(o.copy(copyVideo = it))
+                }
+            }
+            if (!o.video) {
+                Section("Output format")
+                Choices(
+                    listOf("AAC", "WAV", "Wave64", "FLAC", "Ogg Vorbis", "Copy audio"),
+                    o.audioFormat,
+                ) {
+                    vm.edit(
+                        o.copy(
+                            format = it,
+                            rate = null,
+                            depth = if (it == "FLAC") "24-bit" else "16-bit",
+                        )
+                    )
+                }
+                if (o.audioFormat in listOf("WAV", "Wave64", "FLAC")) {
+                    Section("Sample format")
+                    Choices(
+                        if (o.audioFormat == "FLAC") listOf("16-bit", "24-bit")
+                        else pcm.keys.toList(),
+                        o.depth ?: "16-bit",
+                    ) {
+                        vm.edit(o.copy(depth = it))
+                    }
+                    Hint("Choose precision to match the original. Reducing bit depth loses detail.")
+                    if (o.audioFormat == "WAV") Hint("Large exports switch to RF64 automatically.")
+                }
+                if (o.audioFormat == "Ogg Vorbis") {
+                    Text("Vorbis quality · ${o.vorbis}")
+                    ValueSlider(
+                        o.vorbis.toFloat(),
+                        { vm.edit(o.copy(vorbis = it.toInt())) },
+                        valueRange = 0f..10f,
+                        steps = 9,
+                    )
+                }
+                if (o.audioFormat == "Copy audio") Hint("AAC tracks only · no re-encoding")
+                if (advanced) {
+                    if (o.audioFormat != "Copy audio")
+                        NumberField("Sample rate in Hz · blank keeps source", o.rate.orEmpty()) {
+                            vm.edit(o.copy(rate = it.ifBlank { null }))
+                        }
+                    CheckLine("Remove global tags", o.stripTags) { vm.edit(o.copy(stripTags = it)) }
+                }
+            }
+            if (o.video && !o.copyVideo) {
+                if (advanced) {
+                    Section("Acceleration")
+                    Choices(strategies, o.acceleration ?: "Automatic") {
+                        vm.edit(o.copy(acceleration = it))
+                    }
+                }
                 val presets =
                     linkedMapOf(
                         "Smallest file" to "1800",
@@ -327,23 +487,37 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                         vm.edit(o.copy(videoRate = it, preset = "Custom"))
                     }
             }
-            if (o.tool != Tool.Mute && (!o.video || advanced || o.preset == "Custom")) {
+            if (
+                o.tool != Tool.Mute &&
+                    o.audioFormat == "AAC" &&
+                    (!o.video || advanced || o.preset == "Custom")
+            ) {
                 Section("AAC bitrate · kb/s")
                 Choices(listOf("64", "96", "128", "192", "256"), o.audioRate.toString()) {
                     vm.edit(o.copy(audioRate = it.toInt(), preset = "Custom"))
                 }
             }
-            val estimate = o.estimate(s)
-            Section(if (o.video) "MP4 · H.264 · ${s.w} × ${s.h}" else "M4A · AAC")
+            val estimate = if (o.copyVideo || o.audioFormat != "AAC") null else o.estimate(s)
+            Section(if (o.video) "MP4 · H.264 · ${s.w} × ${s.h}" else o.audioFormat)
             Hint(
                 if (estimate == null || !o.valid()) "Size depends on content."
                 else
                     "About ${size(estimate)} for first file" +
                         if (s.size > 0 && estimate >= s.size) " · May increase size" else ""
             )
-            Hint("Lossy export · Other tracks and tags may be removed.")
+            Hint(
+                "Only the selected primary tracks are exported. Other tracks and tags may be removed."
+            )
         }
-        if (advanced) {
+        if (
+            advanced &&
+                !o.copyVideo &&
+                (o.video ||
+                    (o.image &&
+                        o.tool != Tool.Repack &&
+                        o.tool != Tool.Restore &&
+                        o.format in listOf("JPEG", "PNG")))
+        ) {
             Section("FFmpeg equivalent · approximate")
             val command =
                 when {
@@ -403,7 +577,7 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
 fun History(app: Toolkit, jobs: List<Entry>, reuse: (Entry) -> Unit) {
     val ctx = LocalContext.current
     fun open(e: Entry, share: Boolean) {
-        val uri = Uri.parse(e.uri)
+        val uri = e.uri.toUri()
         runCatching {
                 val mime = ctx.contentResolver.getType(uri) ?: error("Missing")
                 val i =
@@ -474,4 +648,24 @@ fun History(app: Toolkit, jobs: List<Entry>, reuse: (Entry) -> Unit) {
             }
         }
     }
+}
+
+@Composable
+fun CheckLine(label: String, selected: Boolean, update: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(selected, update)
+        Text(label)
+    }
+}
+
+@Composable
+private fun ValueSlider(
+    value: Float,
+    change: (Float) -> Unit,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int = 0,
+) {
+    val state = remember(valueRange, steps) { SliderState(value, steps, valueRange) }
+    state.value = value
+    Slider(state, change)
 }
