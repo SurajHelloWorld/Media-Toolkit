@@ -43,4 +43,39 @@ class EditsTest {
         val old = json.replace("Resize", "Video")
         assertEquals(listOf(photo), imageHistory("[$old,$json,{}]"))
     }
+
+    @Test
+    fun fidelityRewardsDetailAndMatchedColor() {
+        val image = IntArray(16 * 16) { if (it % 2 == 0) 0x2060ff else 0xffae40 }
+        val blurred = IntArray(image.size) { 0x808080 }
+        val tinted = image.map { it xor 0x0000ff }.toIntArray()
+        val exact = similarity(image, image, 16, 16)
+        assertEquals(1.0, exact, 0.00001)
+        assertTrue(exact > similarity(image, blurred, 16, 16))
+        assertTrue(exact > similarity(image, tinted, 16, 16))
+    }
+
+    @Test
+    fun batchResetsStalePreviewAndAppliesOneSettingPerDistinctPhoto() {
+        val a = still.copy(uri = "a", mime = "image/jpeg")
+        val b = still.copy(uri = "b", alpha = true)
+        val settings = Options(Tool.Target).fit25Kb()
+        val before = Draft(listOf(a), settings, candidate = Candidate(java.io.File("old"), "stale"))
+        val merged = before.withAdditionalPhotos(listOf(a, b, b), emptyList())
+        assertNull(merged.candidate)
+        assertEquals(listOf(a, b), merged.sources)
+        assertFalse("HEIC" in merged.sources.outputFormats())
+        val entries = merged.exportEntries()
+        assertEquals(2, entries.size)
+        assertTrue(
+            entries.all {
+                it.options.bytes == 25000L && it.options.format == "JPEG" && it.prepared == null
+            }
+        )
+        assertNotEquals(entries.first().id, entries.last().id)
+        val prepared =
+            merged.copy(candidate = Candidate(java.io.File("first"), "preview")).exportEntries()
+        assertEquals("first", prepared[0].prepared)
+        assertNull(prepared[1].prepared)
+    }
 }

@@ -198,6 +198,7 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
     val title =
         when {
             settings -> "Settings"
+            o?.tool == Tool.Quality && d.sources.size > 1 -> "Batch convert"
             o != null -> o.tool.title
             reviewing -> "Selected files"
             tab == 1 -> "Jobs"
@@ -216,10 +217,21 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
     if (confirm && o != null)
         AlertDialog(
             onDismissRequest = { confirm = false },
-            title = { Text("Save new copies?") },
+            title = {
+                Text(
+                    if (d.sources.size > 1) "Export ${d.sources.size} ${o.format} copies?"
+                    else "Save a new copy?"
+                )
+            },
             text = {
                 Text(
                     "Downloads / Media Toolkit\n\n" +
+                        (if (o.target && d.sources.size > 1)
+                            "Target per photo · ${o.bytes} bytes.\n"
+                        else "") +
+                        (if (o.format == "JPEG" && d.sources.any { it.alpha })
+                            "Transparency will be replaced with white.\n"
+                        else "") +
                         if (o.tool == Tool.Repack || o.tool == Tool.Restore)
                             "Preserves the original JPEG bitstream, including any private location metadata."
                         else
@@ -361,7 +373,19 @@ fun ToolkitScreen(app: Toolkit, vm: Editor, theme: String, changeTheme: (String)
                                                     color = MaterialTheme.colorScheme.error,
                                                 )
                                             if (reviewing) Files(d, vm)
-                                            if (d.sources.isEmpty()) PhotoHero { pick() }
+                                            if (d.sources.isEmpty()) {
+                                                PhotoHero { pick() }
+                                                OutlinedButton(
+                                                    onClick = { pick(Tool.Quality) },
+                                                    modifier =
+                                                        Modifier.fillMaxWidth()
+                                                            .heightIn(min = 52.dp),
+                                                ) {
+                                                    Icon(Icons.Default.Add, null)
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text("Batch convert")
+                                                }
+                                            }
                                             if (!reviewing && jobs.isNotEmpty()) {
                                                 val job =
                                                     jobs.firstOrNull { it.active } ?: jobs.first()

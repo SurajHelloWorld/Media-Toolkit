@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.local.toolkit.StudioTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-12-28T11:38:35.147Z" hostname="fb95a1cfdee2" time="21.053">
+<testsuite name="dev.local.toolkit.StudioTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-12-28T18:43:02.112Z" hostname="fb95a1cfdee2" time="22.067">
   <properties/>
-  <testcase name="night" classname="dev.local.toolkit.StudioTest" time="18.387"/>
-  <testcase name="compact" classname="dev.local.toolkit.StudioTest" time="1.324"/>
+  <testcase name="night" classname="dev.local.toolkit.StudioTest" time="18.407"/>
+  <testcase name="compact" classname="dev.local.toolkit.StudioTest" time="1.276"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

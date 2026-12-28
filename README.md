@@ -1,14 +1,22 @@
-# Media Toolkit 1.0
+# Media Toolkit 1.1
 
 This Android app works exclusively with photos and still images. The minimum supported version is Android 10. The app runs offline and saves checked copies under Downloads / Media Toolkit. Select locally available files in Android's document picker. A third-party cloud provider may require its own network connection. The sideload APK uses the release build type signed with the existing development certificate for upgrades. The unsigned release variant can be built with assembleRelease and signed with your own key. Do not distribute through a store without release testing and licensing review.
 
 <img src="verification/home.png" width="240" alt="Photo tools in light mode"> <img src="verification/night.png" width="240" alt="Photo tools in dark mode"> <img src="verification/compare.png" width="240" alt="Target size and comparison slider">
 
+## Batch conversion and small files
+
+Choose **Batch convert**, long-press the first photo in Files and select the others. Choose one output format for all photos. Use **Add photos** to expand the selection. JPEG fills transparent areas with white. Choose PNG to keep transparency.
+
+For a per-photo size limit, choose **Target size** and select several images. Choose JPEG for photos and tap **25 KB** for exactly 25,000 bytes per photo. Use **At most** if smaller files are acceptable. The preview shows the first image. Each export is checked separately.
+
+The JPEG search tries different dimensions and encoder quality levels. It compares decoded samples with the edited source using local luminance similarity and color error. This estimates visual quality at preview size. Small targets can still lose fine detail. PNG uses the largest tested dimensions that fit. Retained EXIF counts toward the limit and can prevent a match.
+
 ## GitHub Actions
 
 Pushes to main and pull requests run Android tests and lint, then build debug and unsigned release APKs. To run the workflow manually, select **Actions → Android build → Run workflow**. The run summary includes the APKs, screenshots and test reports.
 
-Use the debug artifact for fresh test installations. GitHub runners generate temporary debug keys, so these APKs cannot update an installed copy signed with another key. For upgrades from the original 0.6 distribution use the matching signed 1.0 release APK. The signing key stays outside the repository. The release artifact from Actions needs signing before installation.
+Use the debug artifact for fresh test installations. GitHub runners generate temporary debug keys, so these APKs cannot update an installed copy signed with another key. For upgrades from the original 0.6 distribution use the matching signed 1.1 release APK. The signing key stays outside the repository. The release artifact from Actions needs signing before installation.
 
 ## Build
 
@@ -28,7 +36,7 @@ Use a test device with a matching ABI. Rebuilding with another signing key requi
 
 ## Try it
 
-1. Choose a local JPEG → Target size → 50 KB → Exact → preview. Double-tap or pinch to zoom, pan when enlarged and drag the comparison slider. Export and check 50,000 bytes. At most keeps an eligible smaller original. Optional resizing tries widths of 90%, 75% and 50% only after full-size failure. The first file's staged candidate is reused and each remaining file is checked separately. JPEG and PNG support validated non-rendering padding, up to 1 MB for outputs up to 12 MB. Other formats require natural matches.
+1. Choose a local JPEG → Target size → 50 KB → Exact → preview. Double-tap or pinch to zoom, pan when enlarged and drag the comparison slider. Export and check 50,000 bytes. At most keeps an eligible smaller original. Choose the 25 KB preset for 25,000 bytes with automatic resizing. JPEG and PNG adapt the width based on measured sizes, including widths below 50%. Other formats use PNG when you select the 25 KB preset. The first file's staged candidate is reused and each remaining file is checked separately. JPEG and PNG support validated non-rendering padding, up to 1 MB for outputs up to 12 MB. Other formats require natural matches.
 2. Select a JPEG → Recompress JPEG → export. The app checks byte-identical reconstruction. Choose that JXL → Restore JPEG. Ordinary pixel-encoded JXL files may lack reconstruction data.
 3. Pick a supported camera original → Convert & compress. Select white balance and exposure, then use Advanced for highlight blending and demosaicing. A half-size sensor development supplies the preview. Choose PNG 16 or TIFF 16 for a 16-bit output. The original stays untouched.
 4. Check Jobs for cancellation, retry from the original, sharing and history. Interrupting a job can leave an unpublished MediaStore row until Android expires it. Review the finished copy before deleting any original.

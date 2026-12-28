@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.local.toolkit.EditsTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-28T11:39:26.331Z" hostname="fb95a1cfdee2" time="0.285">
+<testsuite name="dev.local.toolkit.EditsTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-28T18:42:55.131Z" hostname="fb95a1cfdee2" time="0.898">
   <properties/>
-  <testcase name="onlyStillImagesCanStartJobs" classname="dev.local.toolkit.EditsTest" time="0.034"/>
-  <testcase name="upgradeKeepsPhotoJobsInMixedHistory" classname="dev.local.toolkit.EditsTest" time="0.234"/>
-  <testcase name="percentagesApplyPerSourceAndTransformsAffectOutputSize" classname="dev.local.toolkit.EditsTest" time="0.002"/>
+  <testcase name="onlyStillImagesCanStartJobs" classname="dev.local.toolkit.EditsTest" time="0.021"/>
+  <testcase name="upgradeKeepsPhotoJobsInMixedHistory" classname="dev.local.toolkit.EditsTest" time="0.701"/>
+  <testcase name="batchResetsStalePreviewAndAppliesOneSettingPerDistinctPhoto" classname="dev.local.toolkit.EditsTest" time="0.119"/>
+  <testcase name="percentagesApplyPerSourceAndTransformsAffectOutputSize" classname="dev.local.toolkit.EditsTest" time="0.005"/>
+  <testcase name="fidelityRewardsDetailAndMatchedColor" classname="dev.local.toolkit.EditsTest" time="0.003"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

@@ -587,7 +587,7 @@ fun Preferences(app: Toolkit, theme: String, changeTheme: (String) -> Unit) {
         )
         Hint(details)
     }
-    Section("Media Toolkit 1.0")
+    Section("Media Toolkit 1.1")
     Hint(
         "Photo processing stays on your device. Cloud providers may need a connection to open files."
     )

@@ -1,6 +1,6 @@
-0.6 debug APK 51,227,286 bytes
 1.0 release APK 41,601,068 bytes
-Change -18.8%
+1.1 release APK 41,621,548 bytes
+Change +0.0%
 
 Uncompressed file sizes
 lib/arm64-v8a/libandroidx.graphics.path.so 10096

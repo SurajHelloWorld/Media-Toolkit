@@ -4,6 +4,7 @@ import android.content.*
 import android.graphics.*
 import android.net.Uri
 import android.provider.*
+import androidx.core.graphics.createBitmap
 import androidx.core.net.toUri
 import androidx.heifwriter.HeifWriter
 import com.awxkee.jxlcoder.*
@@ -62,7 +63,12 @@ suspend fun Context.readSource(uri: Uri): Source {
     return result
 }
 
-data class Candidate(val file: File, val info: String)
+data class Candidate(
+    val file: File,
+    val info: String,
+    val quality: Int? = null,
+    val width: Int = 0,
+)
 
 suspend fun Context.decode(
     s: Source,
@@ -111,18 +117,118 @@ suspend fun Context.encode(s: Source, o: Options, file: File, stage: (String) ->
     val tags =
         if (o.stripTags || o.tool == Tool.Repack || o.tool == Tool.Restore) emptyMap()
         else readImageTags(s)
-    val widths =
-        if (o.target && o.allowResize && o.format in listOf("JPEG", "PNG", "HEIC", "JPEG XL"))
-            listOf(0, max(1, s.w * 90 / 100), max(1, s.w * 75 / 100), max(1, s.w / 2)).distinct()
-        else listOf(0)
-    for (w in widths) {
-        try {
-            return encodeWidth(s, o, file, w, tags, stage)
-        } catch (t: IllegalArgumentException) {
-            if (w == widths.last() || t.message?.startsWith("Smallest tested") != true) throw t
+    val widths = o.trialWidths(s)
+    if (!o.canFit) {
+        for (width in widths) {
+            currentCoroutineContext().ensureActive()
+            try {
+                return encodeWidth(s, o, file, if (width == s.w) 0 else width, tags, stage)
+            } catch (miss: SizeMiss) {
+                if (width == widths.last()) {
+                    val advice =
+                        if (!o.allowResize) "Enable Allow resizing to keep the same target."
+                        else "Increase the target or resize first."
+                    error("Smallest tested file is ${miss.measured} bytes. $advice")
+                }
+            }
         }
     }
-    error("No matching size")
+    val limit = min(24_000_000L, Runtime.getRuntime().maxMemory() / 16)
+    val first =
+        widths.indexOfFirst { w ->
+            w.toLong() * max(1, (w.toDouble() * s.h / s.w).roundToInt()) <= limit
+        }
+    require(first >= 0) { "Image exceeds the memory budget." }
+    val fidelity = if (o.format == "JPEG") Fidelity() else null
+    val trial = File(file.path + ".fit")
+    var selected: Candidate? = null
+    var bestScore = Double.NEGATIVE_INFINITY
+    var comparisons = 0
+    var smallest = Long.MAX_VALUE
+    val tested = mutableSetOf<Int>()
+    suspend fun attempt(index: Int): Long? {
+        currentCoroutineContext().ensureActive()
+        tested.add(index)
+        val width = widths[index]
+        stage("Fitting to ${o.bytes} bytes · $width px")
+        val result =
+            try {
+                encodeWidth(s, o, trial, width, tags, stage, fidelity)
+            } catch (miss: SizeMiss) {
+                smallest = min(smallest, miss.measured)
+                return miss.measured
+            }
+        // A copy keeps every original pixel. PNG keeps the largest fitting dimensions.
+        val score =
+            when {
+                result.quality == null && fidelity != null -> Double.POSITIVE_INFINITY
+                fidelity == null -> width.toDouble()
+                else -> {
+                    comparisons++
+                    fidelity.score(trial)
+                }
+            }
+        if (score > bestScore || (score == bestScore && width > (selected?.width ?: 0))) {
+            trial.copyTo(file, overwrite = true)
+            selected = result.copy(file = file, width = width)
+            bestScore = score
+        }
+        return null
+    }
+    try {
+        // Jump by measured byte ratio, then search back toward the last oversized trial.
+        var oversized = first - 1
+        var fit = first
+        while (true) {
+            val bytes = attempt(fit) ?: break
+            oversized = fit
+            if (fit == widths.lastIndex) {
+                val advice =
+                    if (tags.isNotEmpty()) "Try removing EXIF or increasing the target."
+                    else "Increase the target or choose another format."
+                error("Smallest tested file is $smallest bytes. $advice")
+            }
+            val guess = max(1, (widths[fit] * sqrt(o.bytes!!.toDouble() / bytes)).toInt())
+            do {
+                fit++
+            } while (widths[fit] > guess)
+        }
+        while (fit - oversized > 1 && bestScore != Double.POSITIVE_INFINITY) {
+            val middle = (fit + oversized) / 2
+            if (attempt(middle) == null) fit = middle else oversized = middle
+        }
+        if (fidelity != null && (selected?.quality ?: 100) < 92) {
+            for (offset in listOf(1, 2, 4)) {
+                val index = fit + offset
+                if (index > widths.lastIndex || (selected?.quality ?: 100) >= 95) break
+                if (index !in tested) attempt(index)
+            }
+        }
+        val winner = checkNotNull(selected)
+        return if (comparisons > 1)
+            winner.copy(
+                info = winner.info + "\nCompared $comparisons JPEG previews for detail and color"
+            )
+        else winner
+    } finally {
+        trial.delete()
+    }
+}
+
+private class SizeMiss(val measured: Long) : Exception()
+
+private val Options.canFit
+    get() = target && allowResize && format in listOf("JPEG", "PNG")
+
+// Export verification uses the same set of permitted widths as the encoder.
+private fun Options.trialWidths(s: Source): List<Int> {
+    if (canFit)
+        return generateSequence(s.w) { w -> if (w <= 1) null else max(1, (w * 0.9).toInt()) }
+            .toList()
+    if (target && allowResize && format in listOf("HEIC", "JPEG XL"))
+        return listOf(s.w, max(1, s.w * 90 / 100), max(1, s.w * 75 / 100), max(1, s.w / 2))
+            .distinct()
+    return listOf(imageWidth(s))
 }
 
 private suspend fun Context.encodeWidth(
@@ -132,6 +238,7 @@ private suspend fun Context.encodeWidth(
     trialWidth: Int,
     tags: Map<String, String>,
     stage: (String) -> Unit,
+    fidelity: Fidelity? = null,
 ): Candidate {
     if (o.tool == Tool.Repack || o.tool == Tool.Restore) {
         val src = boundedImage(s)
@@ -182,12 +289,32 @@ private suspend fun Context.encodeWidth(
         require(accepts(file.length(), target, o.exact)) { "Source size changed. Choose it again." }
         return Candidate(file, "Original unchanged")
     }
-    require(png || o.format == "JPEG XL" || !s.alpha) { "Transparency requires PNG." }
+    if (
+        o.canFit &&
+            same &&
+            o.exact &&
+            s.size in 1 until target &&
+            target <= 12_000_000L &&
+            target - s.size <= 1_000_000L &&
+            s.w.toLong() * s.h <= Runtime.getRuntime().maxMemory() / 16
+    ) {
+        val raw = boundedImage(s)
+        val padded = pad(raw, target.toInt(), png)
+        if (padded != null) {
+            verifyPadding(raw, padded)
+            file.writeBytes(padded)
+            return Candidate(file, "Original pixels preserved · ${target-raw.size} padding bytes")
+        }
+    }
+    require(png || o.format in listOf("JPEG XL", "JPEG") || !s.alpha) {
+        "Transparency requires PNG."
+    }
     val bitmap =
         transformBitmap(
             decode(s, if (o.tool == Tool.Resize) o.imageWidth(s) else trialWidth, o = o),
             o,
         )
+    fidelity?.capture(bitmap)
     val saveExif = o.format in listOf("JPEG", "PNG")
     val tmp = File(file.path + ".trial")
     var best = -1
@@ -202,6 +329,8 @@ private suspend fun Context.encodeWidth(
                 when {
                     fixed -> 100
                     !o.target -> o.quality
+                    o.canFit && step == 0 -> low
+                    o.canFit -> (low + high) / 2
                     step == 0 -> 100
                     step == 1 -> low
                     else -> (low + high) / 2
@@ -247,7 +376,9 @@ private suspend fun Context.encodeWidth(
             if (saveExif) writeImageTags(tmp, tags, bitmap.width, bitmap.height)
             val n = tmp.length()
             smallest = min(smallest, n)
-            if (!o.target || n <= target) {
+            val gap = target - n
+            val shortGap = o.canFit && o.exact && gap in 1L..(if (png) 11L else 3L)
+            if (!o.target || (n <= target && !shortGap)) {
                 if (q > best) {
                     tmp.copyTo(file, true)
                     best = q
@@ -256,9 +387,7 @@ private suspend fun Context.encodeWidth(
             } else high = q - 1
             if (!o.target || fixed || best == 100) break
         }
-        require(best >= 0) {
-            "Smallest tested file is $smallest bytes. Increase the limit or resize first."
-        }
+        if (best < 0) throw SizeMiss(smallest)
         var info =
             "${bitmap.width} × ${bitmap.height} · " +
                 if (fixed) o.format else "${o.format} quality $best"
@@ -274,13 +403,7 @@ private suspend fun Context.encodeWidth(
             val padded =
                 pad(raw, target.toInt(), png)
                     ?: error("Found ${raw.size} bytes. Padding cannot fit. Use At most.")
-            val before = BitmapFactory.decodeByteArray(raw, 0, raw.size)
-            val after = BitmapFactory.decodeByteArray(padded, 0, padded.size)
-            require(before != null && after != null && before.sameAs(after)) {
-                "Padding validation failed. Use At most."
-            }
-            before.recycle()
-            after.recycle()
+            verifyPadding(raw, padded)
             file.writeBytes(padded)
             info += " · $gap padding bytes"
         }
@@ -291,10 +414,23 @@ private suspend fun Context.encodeWidth(
                 tags.isNotEmpty() -> "This output cannot carry the source EXIF tags"
                 else -> "No supported source EXIF tags found"
             }
-        return Candidate(file, "$info\n$metadata")
+        return Candidate(file, "$info\n$metadata", quality = best)
     } finally {
         bitmap.recycle()
         tmp.delete()
+    }
+}
+
+private fun verifyPadding(raw: ByteArray, padded: ByteArray) {
+    val before = BitmapFactory.decodeByteArray(raw, 0, raw.size)
+    val after = BitmapFactory.decodeByteArray(padded, 0, padded.size)
+    try {
+        require(before != null && after != null && before.sameAs(after)) {
+            "Padding validation failed. Use At most."
+        }
+    } finally {
+        before?.recycle()
+        after?.recycle()
     }
 }
 
@@ -320,10 +456,7 @@ suspend fun Context.publish(s: Source, o: Options, file: File): Uri {
         val decoded =
             (if (o.ext == "jxl") JxlCoder.decode(file.readBytes())
             else BitmapFactory.decodeFile(file.path)) ?: error("Unreadable image")
-        val baseWidths = buildList {
-            add(o.imageWidth(s))
-            if (o.target && o.allowResize) addAll(listOf(90, 75, 50).map { max(1, s.w * it / 100) })
-        }
+        val baseWidths = o.trialWidths(s)
         val oriented =
             baseWidths.any { o.imageDimensions(s, it) == Dimensions(decoded.width, decoded.height) }
         val preservedRotation =
@@ -396,5 +529,15 @@ private fun transformBitmap(source: Bitmap, o: Options): Bitmap {
             true,
         )
     if (result !== source) source.recycle()
+    if (o.format == "JPEG" && result.hasAlpha()) {
+        val opaque = createBitmap(result.width, result.height)
+        Canvas(opaque).apply {
+            drawColor(Color.WHITE)
+            drawBitmap(result, 0f, 0f, null)
+        }
+        opaque.setHasAlpha(false)
+        result.recycle()
+        return opaque
+    }
     return result
 }

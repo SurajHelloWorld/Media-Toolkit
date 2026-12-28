@@ -37,7 +37,8 @@ class ActivityTest {
                 .compress(Bitmap.CompressFormat.PNG, 100, it)
         }
         val contents = file.readBytes()
-        for ((index, type) in listOf("audio/flac", "video/mp4", "application/octet-stream").withIndex()) {
+        for ((index, type) in
+            listOf("audio/flac", "video/mp4", "application/octet-stream").withIndex()) {
             val name = "photo$index"
             val provider = Destination(file, type)
             provider.attachInfo(ctx, android.content.pm.ProviderInfo().apply { authority = name })
@@ -49,7 +50,10 @@ class ActivityTest {
                 Assert.assertEquals(64, photo.w)
                 Assert.assertEquals(32, photo.h)
             } else {
-                Assert.assertEquals("Choose a still image.", runCatching { ctx.readSource(uri) }.exceptionOrNull()?.message)
+                Assert.assertEquals(
+                    "Choose a still image.",
+                    runCatching { ctx.readSource(uri) }.exceptionOrNull()?.message,
+                )
             }
         }
         Assert.assertArrayEquals(contents, file.readBytes())
@@ -98,7 +102,8 @@ class ActivityTest {
             Assert.assertTrue(provider.removed)
             ctx.encode(s, Options(Tool.Target, exact = false), out) {}
             Assert.assertArrayEquals(source.readBytes(), out.readBytes())
-            val edited = Options(Tool.Target, exact = false, cropPercent = 50, rotation = 90, flip = true)
+            val edited =
+                Options(Tool.Target, exact = false, cropPercent = 50, rotation = 90, flip = true)
             ctx.encode(s, edited, out) {}
             val cropped = BitmapFactory.decodeFile(out.path)
             Assert.assertEquals(225, cropped.width)
@@ -189,5 +194,101 @@ class ActivityTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun exact25KbPreservesExifAndPublishesBelowHalfWidth() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        val input = File(ctx.cacheDir, "detailed.png")
+        val random = java.util.Random(25)
+        val pixels = IntArray(1800 * 1200) { random.nextInt() or Color.BLACK }
+        val bmp = Bitmap.createBitmap(pixels, 1800, 1200, Bitmap.Config.ARGB_8888)
+        input.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()
+        writeImageTags(input, mapOf("Artist" to "Photo test"), 1800, 1200)
+        val original = input.readBytes()
+        val src =
+            Source(
+                android.net.Uri.fromFile(input).toString(),
+                input.name,
+                input.length(),
+                "image/png",
+                1800,
+                1200,
+            )
+        for (format in listOf("JPEG", "PNG")) {
+            val o = Options(Tool.Target, format = format).fit25Kb()
+            val out = File(ctx.cacheDir, "fit." + o.ext)
+            val candidate = ctx.encode(src, o, out) {}
+            val decoded = BitmapFactory.decodeFile(out.path)
+            Assert.assertTrue(decoded.width in 1 until 900)
+            Assert.assertEquals(25000L, out.length())
+            Assert.assertEquals(
+                "Photo test",
+                androidx.exifinterface.media.ExifInterface(out).getAttribute("Artist"),
+            )
+            val dest = File(ctx.cacheDir, "delivered." + o.ext)
+            val provider = Destination(dest, o.outputMime)
+            provider.attachInfo(
+                ctx,
+                android.content.pm.ProviderInfo().apply { authority = "media" },
+            )
+            org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(
+                "media",
+                provider,
+            )
+            ctx.publish(src, o, out)
+            Assert.assertTrue(provider.published)
+            Assert.assertArrayEquals(out.readBytes(), dest.readBytes())
+            Assert.assertEquals(25000L, dest.length())
+            println("$format from ${src.size} bytes to ${dest.length()} bytes · ${candidate.info}")
+            decoded.recycle()
+        }
+        Assert.assertArrayEquals(original, input.readBytes())
+    }
+
+    @Test
+    fun batchConvertsDifferentSourcesToJpegAndRetainsSmallOriginalPixels() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        val sources =
+            listOf("jpeg", "png").map { ext ->
+                val file = File(ctx.cacheDir, "fixture.$ext")
+                val bmp = Bitmap.createBitmap(240, 180, Bitmap.Config.ARGB_8888)
+                bmp.eraseColor(if (ext == "png") Color.TRANSPARENT else Color.BLUE)
+                file.outputStream().use {
+                    bmp.compress(
+                        if (ext == "png") Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG,
+                        90,
+                        it,
+                    )
+                }
+                bmp.recycle()
+                Source(
+                    android.net.Uri.fromFile(file).toString(),
+                    file.name,
+                    file.length(),
+                    "image/$ext",
+                    240,
+                    180,
+                    alpha = ext == "png",
+                )
+            }
+        val settings = Options(Tool.Quality, format = "JPEG")
+        val jobs = Draft(sources, settings).exportEntries()
+        for ((idx, job) in jobs.withIndex()) {
+            val out = File(ctx.cacheDir, "batch-$idx.jpg")
+            ctx.encode(job.source, job.options, out) {}
+            val bitmap = BitmapFactory.decodeFile(out.path)
+            Assert.assertEquals(240, bitmap.width)
+            Assert.assertEquals(180, bitmap.height)
+            Assert.assertEquals(255, out.inputStream().use { it.read() })
+            if (idx == 1) Assert.assertEquals(Color.WHITE, bitmap.getPixel(100, 100))
+            bitmap.recycle()
+        }
+        val exact = File(ctx.cacheDir, "padded.jpg")
+        ctx.encode(sources.first(), Options(Tool.Target).fit25Kb(), exact) {}
+        Assert.assertEquals(25000L, exact.length())
+        val original = BitmapFactory.decodeFile(File(ctx.cacheDir, "fixture.jpeg").path)
+        Assert.assertTrue(original.sameAs(BitmapFactory.decodeFile(exact.path)))
     }
 }

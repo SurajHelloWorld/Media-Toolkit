@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.local.toolkit.PhoneEditorTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-28T11:39:30.320Z" hostname="fb95a1cfdee2" time="25.184">
+<testsuite name="dev.local.toolkit.PhoneEditorTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-28T18:41:57.994Z" hostname="fb95a1cfdee2" time="29.302">
   <properties/>
-  <testcase name="compare" classname="dev.local.toolkit.PhoneEditorTest" time="23.523"/>
+  <testcase name="compare" classname="dev.local.toolkit.PhoneEditorTest" time="26.477"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

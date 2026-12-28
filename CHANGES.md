@@ -1,3 +1,9 @@
+# Media Toolkit 1.1
+
+- Select **Batch convert** to convert several photos to one format. Add photos, review the list and remove duplicates before exporting. JPEG renders transparency on white.
+- The **25 KB** preset enables automatic resizing and checks for exactly 25,000 bytes per photo. JPEG and PNG can shrink below half the original width.
+- JPEG compares decoded candidates for detail and color. Eligible smaller originals can keep their pixels even in exact mode.
+
 # Media Toolkit 1.0
 
 Android 10 and newer, still photos only. The package identity, previous job records, theme preferences, native codecs and export destination are unchanged.

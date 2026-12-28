@@ -45,7 +45,7 @@ fun Files(d: Draft, vm: Editor) {
         TextButton({ expand = !expand }) {
             Text("${d.sources.size} files · " + if (expand) "Collapse" else "Review")
         }
-    if (expand || d.sources.size == 1 || d.options == null)
+    if (expand || d.sources.size == 1)
         d.sources.forEach { s ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -234,6 +234,8 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
             }
         }
     }
+    val addPhotos =
+        rememberLauncherForActivityResult(OpenMultipleDocuments()) { vm.load(it, append = true) }
     val inspector: @Composable () -> Unit = {
         if (o.tool == Tool.Repack || o.tool == Tool.Restore) {
             Text(
@@ -249,6 +251,37 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
             Choices(listOf("Normal", "Advanced"), if (advanced) "Advanced" else "Normal") {
                 advanced = it == "Advanced"
             }
+            if (o.tool != Tool.Resize)
+                Choices(
+                    listOf("Quality", "Target size"),
+                    if (o.target) "Target size" else "Quality",
+                ) {
+                    vm.edit(o.copy(tool = if (it == "Quality") Tool.Quality else Tool.Target))
+                }
+            if (o.target) TargetCard(s, o, vm, d.candidate)
+            if (o.tool == Tool.Quality || o.target) {
+                OutlinedButton(
+                    { addPhotos.launch(arrayOf("image/*", "application/octet-stream")) },
+                    enabled = !d.busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Default.Add, null)
+                    Text("Add photos · ${d.sources.size} selected")
+                }
+            }
+            Section(
+                if (d.sources.size > 1) "Output for all ${d.sources.size} photos"
+                else "Output format"
+            )
+            Choices(remember(d.sources) { d.sources.outputFormats() }, o.format) {
+                vm.edit(o.copy(format = it))
+            }
+            if (o.format == "JPEG" && d.sources.any { it.alpha })
+                Hint("JPEG replaces transparency with white. Choose PNG to keep it.")
+            if (d.sources.size > 1)
+                Hint(
+                    "Preview shows the first photo. Each photo is exported separately as ${o.format}."
+                )
             if (d.sources.any { it.raw }) {
                 Section("RAW development")
                 Choices(listOf("Camera WB", "Auto WB"), if (o.autoWB) "Auto WB" else "Camera WB") {
@@ -274,17 +307,16 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                 }
                 Hint("Half-size sensor preview. Choose PNG 16 or TIFF 16 for full precision.")
             }
-            if (o.tool != Tool.Resize)
-                Choices(
-                    listOf("Quality", "Target size"),
-                    if (o.target) "Target size" else "Quality",
-                ) {
-                    vm.edit(o.copy(tool = if (it == "Quality") Tool.Quality else Tool.Target))
-                }
-            if (o.target) TargetCard(s, o, vm, d.candidate)
             if (o.target && o.format in listOf("JPEG", "PNG", "HEIC", "JPEG XL")) {
                 CheckLine("Allow resizing", o.allowResize) { vm.edit(o.copy(allowResize = it)) }
-                if (o.allowResize)
+                if (o.allowResize && o.format in listOf("JPEG", "PNG"))
+                    Hint(
+                        if (o.format == "JPEG")
+                            "Compares detail and color at different sizes to find a close match."
+                        else
+                            "Keeps the largest tested dimensions that fit. PNG uses lossless encoding."
+                    )
+                else if (o.allowResize)
                     Hint(
                         "Try original size, then " +
                             listOf(90, 75, 50).joinToString { "${maxOf(1,s.w*it/100)} px" } +
@@ -337,31 +369,6 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                         Text("Preview edit")
                     }
             }
-            Section("Output format")
-            Choices(
-                buildList {
-                    if (d.sources.none { it.alpha }) add("JPEG")
-                    add("PNG")
-                    add("JPEG XL")
-                    if (d.sources.none { it.alpha }) {
-                        add("HEIC")
-                        if (
-                            d.sources.all {
-                                it.special ||
-                                    it.mime in listOf("image/jpeg", "image/png", "image/webp")
-                            }
-                        )
-                            add("JP2")
-                    }
-                    if (d.sources.all { it.special }) {
-                        add("TIFF 16")
-                        add("PNG 16")
-                    }
-                },
-                o.format,
-            ) {
-                vm.edit(o.copy(format = it, allowResize = false))
-            }
             if (o.format == "JPEG XL") {
                 CheckLine("Lossless pixel encoding", o.lossless) { vm.edit(o.copy(lossless = it)) }
                 if (advanced) {
@@ -408,7 +415,7 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
                     "This encoder cannot copy source EXIF. Choose JPEG or PNG to keep supported tags."
             )
             if (d.sources.size > 1 && o.target)
-                Hint("Preview shows the first file. Each remaining file is checked independently.")
+                Hint("The size limit applies to each photo, not the entire batch.")
             if (d.busy) Processing("Preparing preview")
             d.candidate?.let {
                 Section("Verified candidate · ${it.file.length()} bytes")
@@ -416,7 +423,9 @@ fun EditorPanel(d: Draft, o: Options, vm: Editor, wide: Boolean) {
             }
             if (d.message.isNotBlank()) {
                 Text(d.message, color = MaterialTheme.colorScheme.error)
-                if (o.target && o.exact)
+                if (o.target && !o.allowResize && o.format in listOf("JPEG", "PNG"))
+                    TextButton({ vm.edit(o.copy(allowResize = true)) }) { Text("Fit by resizing") }
+                else if (o.target && o.exact && d.message.contains("At most"))
                     TextButton({ vm.edit(o.copy(exact = false)) }) { Text("Use At most") }
             }
         }

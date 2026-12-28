@@ -46,7 +46,7 @@ data class Options(
     val ev: Int = 0,
     val lossless: Boolean = false,
     val effort: Int = 5,
-    val allowResize: Boolean = false,
+    val allowResize: Boolean = tool == Tool.Target,
     val resizePercent: Boolean = false,
     val cropPercent: Int = 100,
     val rotation: Int = 0,
@@ -142,3 +142,12 @@ fun pad(data: ByteArray, target: Int, png: Boolean): ByteArray? {
     }
     return out.toByteArray().also { check(it.size == target) }
 }
+
+fun Options.fit25Kb() =
+    copy(
+        amount = "25",
+        unit = "KB",
+        exact = true,
+        allowResize = true,
+        format = if (format == "JPEG") "JPEG" else "PNG",
+    )

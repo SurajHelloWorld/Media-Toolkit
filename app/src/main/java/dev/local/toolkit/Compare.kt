@@ -184,11 +184,24 @@ fun TargetCard(s: Source, o: Options, vm: Editor, c: Candidate?) {
             Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            for (kb in listOf(10, 20, 30, 50, 100, 200, 500, 1000)) {
+            for (kb in listOf(25, 10, 20, 30, 50, 100, 200, 500, 1000)) {
                 FilterChip(
                     o.bytes == kb * 1000L,
-                    { vm.edit(o.copy(amount = kb.toString(), unit = "KB")) },
-                    { Text(if (kb == 1000) "1 MB" else "$kb KB") },
+                    {
+                        vm.edit(
+                            if (kb == 25) o.fit25Kb()
+                            else o.copy(amount = kb.toString(), unit = "KB")
+                        )
+                    },
+                    {
+                        Text(
+                            when {
+                                kb == 1000 -> "1 MB"
+                                kb == 25 && o.format !in listOf("JPEG", "PNG") -> "25 KB · PNG"
+                                else -> "$kb KB"
+                            }
+                        )
+                    },
                 )
             }
         }

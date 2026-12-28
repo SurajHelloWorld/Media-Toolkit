@@ -276,15 +276,20 @@ class Editor(private val app: Toolkit) : ViewModel() {
         state.value = d
     }
 
-    fun load(uris: List<Uri>) {
+    fun load(uris: List<Uri>, append: Boolean = false) {
         if (uris.isEmpty()) return
-        reset(Draft(busy = true))
-        val tool = requested
+        val previous = if (append) state.value else Draft()
+        val known = previous.sources.map { it.uri }.toSet()
+        val pending = uris.distinct().filterNot { it.toString() in known }
+        if (pending.isEmpty()) return
+        reset(previous.copy(candidate = null, message = "", busy = true))
+        val tool = if (append) null else requested
         work =
             viewModelScope.launch {
                 val results =
                     withContext(Dispatchers.IO) {
-                        uris.distinct().map { uri ->
+                        pending.map { uri ->
+                            currentCoroutineContext().ensureActive()
                             runCatching {
                                 val source = app.readSource(uri)
                                 runCatching {
@@ -302,6 +307,10 @@ class Editor(private val app: Toolkit) : ViewModel() {
                     results.mapIndexedNotNull { i, r ->
                         r.exceptionOrNull()?.let { "File ${i+1} · ${it.message?:"Cannot read"}" }
                     }
+                if (append) {
+                    state.value = previous.withAdditionalPhotos(files, errors)
+                    return@launch
+                }
                 state.value = Draft(files, message = errors.joinToString("\n"))
                 if (tool != null && errors.isEmpty() && files.all { tool.acceptsSource(it) })
                     choose(tool)
@@ -329,6 +338,7 @@ class Editor(private val app: Toolkit) : ViewModel() {
                     else if (list.any { it.alpha } || list.first().mime == "image/png") "PNG"
                     else "JPEG",
                     list.first().w.toString(),
+                    allowResize = tool == Tool.Target || tool == Tool.Quality,
                     stripTags = app.prefs.getBoolean("removeExif", false),
                 ),
             )
@@ -363,12 +373,51 @@ class Editor(private val app: Toolkit) : ViewModel() {
 
     fun export() {
         val d = state.value
-        app.enqueue(
-            d.sources.mapIndexed { i, s ->
-                val c = d.candidate.takeIf { i == 0 }
-                Entry(s, d.options!!, prepared = c?.file?.path, info = c?.info ?: "")
+        app.enqueue(d.exportEntries())
+        state.value = Draft()
+    }
+}
+
+internal fun List<Source>.outputFormats() = buildList {
+    add("JPEG")
+    add("PNG")
+    add("JPEG XL")
+    if (this@outputFormats.none { it.alpha }) {
+        add("HEIC")
+        if (
+            this@outputFormats.all {
+                it.special || it.mime in listOf("image/jpeg", "image/png", "image/webp")
             }
         )
-        state.value = Draft()
+            add("JP2")
+    }
+    if (this@outputFormats.all { it.special }) {
+        add("TIFF 16")
+        add("PNG 16")
+    }
+}
+
+internal fun Draft.withAdditionalPhotos(added: List<Source>, errors: List<String>): Draft {
+    val photos = (sources + added).distinctBy { it.uri }
+    val messages = errors.toMutableList()
+    val next =
+        options?.let {
+            if (it.format in photos.outputFormats()) it
+            else {
+                messages.add(
+                    "Switched to PNG because the previous format is unavailable for this selection."
+                )
+                it.copy(format = "PNG")
+            }
+        }
+    return Draft(photos, next, message = messages.joinToString("\n"))
+}
+
+internal fun Draft.exportEntries(): List<Entry> {
+    val settings = checkNotNull(options)
+    require(!busy && sources.isNotEmpty() && settings.valid())
+    return sources.mapIndexed { i, source ->
+        val prepared = candidate.takeIf { i == 0 }
+        Entry(source, settings, prepared = prepared?.file?.path, info = prepared?.info ?: "")
     }
 }
